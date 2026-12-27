@@ -9,7 +9,6 @@
  *   queue    moves still to come in this sitting
  *   sitting  ids of the sessions of this sitting, for the "What you trained" screen
  *   easeOut  id of an open session that may not go on after a 3-4 score; eased: id of one that is the easier move
- *   base     the web log as it was when it last matched the shell's copy, kept while the two may differ
  *   noNumb   [{date, pinch}] weekly checks without numbness: they have no onset time to store as a check
  * Every way into practice goes through go(), and go() asks engine.canTrain.
  */
@@ -18,8 +17,7 @@ import * as engine from './engine.js';
 import * as store from './store.js';
 import * as coach from './coach.js';
 import { bodyMap, workoutGain } from './body.js';
-import { render as renderMap, MUSCLES } from './bodymap.js';
-import { GROUPS } from './bodyart.js';
+import { render as renderMap } from './bodymap.js';
 
 const content = { MOVES, PATHS, WEEK };
 const AREAS = { back: 'back', shoulder: 'right shoulder' };
@@ -46,7 +44,7 @@ const $ = (id) => document.getElementById(id);
 const root = $('app');
 
 // ---------- page helpers ----------
-const SVG_TAGS = new Set(['svg', 'path', 'rect', 'circle', 'polyline', 'line', 'text']);
+const SVG_TAGS = new Set(['svg', 'path', 'rect', 'circle', 'polyline', 'text']);
 /** h('button', { class, onclick, ... }, ...children). Strings become text nodes. */
 function h(tag, props, ...children) {
   const isSvg = SVG_TAGS.has(tag);
@@ -134,7 +132,7 @@ function openSheet(title, build) {
   const dialog = h('dialog', { 'aria-labelledby': id }, box);
   const close = () => dialog.close();
   box.append(h('h2', { id, tabindex: '-1' }, title), ...build(close).filter(Boolean), button('Close', close));
-  dialog.addEventListener('close', () => { dialog.remove(); if (lateCopy && isTab(view)) refresh(view); });
+  dialog.addEventListener('close', () => dialog.remove());
   dialog.addEventListener('click', (event) => { if (event.target === dialog) close(); });
   document.body.append(dialog);
   dialog.showModal();
@@ -160,25 +158,11 @@ const allowedCards = (move) => move.requires.filter((a) => state.clearance[a]).m
   h('p', { class: 'card' }, `Allowed for your ${AREAS[a]} by ${state.clearance[a].by}: ${state.clearance[a].allowed}`));
 const milestoneOf = (id) => PATHS.flatMap((p) => p.milestones).find((m) => m.id === id);
 
-// ---------- iPhone shell ----------
-/** Posts to the native app when it offers `name`. Resolves to its reply, or rejects. Null without a shell. */
-function bridge(name) {
-  try {
-    const handler = window.webkit?.messageHandlers?.[name];
-    return handler ? async (message) => handler.postMessage(message) : null;
-  } catch { return null; }
-}
-/** The shell blocks every web address, so there a link becomes its name and site instead of a dead tap. */
-const webLink = (text, url) => (bridge('storage') ? `${text} (${new URL(url).hostname.replace(/^www\./, '')})`
-  : h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text));
-/** For messages whose answer does not matter. */
-const tell = (name, message) => { bridge(name)?.(message).catch(() => {}); };
-const wait = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
-const inTime = (promise, ms) => Promise.race([promise, new Promise((_, no) => { setTimeout(() => no(new Error('slow')), ms); })]);
+const webLink = (text, url) => h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text);
 
 // ---------- saved data ----------
 /** Shown inside another page: storage may be missing, or cleared when that page closes. */
-const isPreview = window.self !== window.top && !bridge('storage');
+const isPreview = window.self !== window.top;
 const loaded = store.load(now());
 let state = loaded.state;
 let storageOk = loaded.ok;
@@ -191,8 +175,7 @@ function writeKey(key, value) {
 }
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const savedUi = readKey(UI_KEY);
-const ui = { noteSeen: false, pathId: null, screen: null, queue: [], sitting: [], easeOut: null, eased: null, base: null, noNumb: [], restSkipped: null, ...(isRecord(savedUi) ? savedUi : {}) };
-if (!isRecord(ui.base)) ui.base = null;
+const ui = { noteSeen: false, pathId: null, screen: null, queue: [], sitting: [], easeOut: null, eased: null, noNumb: [], restSkipped: null, ...(isRecord(savedUi) ? savedUi : {}) };
 if (!isRecord(ui.screen) || !isRecord(ui.screen.before)) ui.screen = null;
 ui.queue = (Array.isArray(ui.queue) ? ui.queue : []).filter((i) => i && MOVES[i.moveId] && milestoneOf(i.milestoneId) && pathOf(i.pathId));
 ui.sitting = (Array.isArray(ui.sitting) ? ui.sitting : []).filter((id) => typeof id === 'string');
@@ -200,115 +183,16 @@ ui.noNumb = (Array.isArray(ui.noNumb) ? ui.noNumb : []).filter((c) => isRecord(c
 let snoozedAt = Number(readKey(SUGGEST_KEY)) || 0;
 
 const saveUi = () => writeKey(UI_KEY, ui);
-const revOf = (s) => s.rev || 0;
-/** Every change goes through here. The number only ever goes up, also when an older log is put back. */
+/** Every change goes through here. */
 function commit(next) {
-  if (bridge('storage') && !nativeOk && !ui.base) { ui.base = summary(state); saveUi(); }
-  state = store.bump({ ...next, rev: Math.max(revOf(state), revOf(next)) });
+  state = next;
   storageOk = store.save(state);
-  queueNativeSave();
-}
-
-// The shell keeps a second copy, for the day iOS clears web storage. It is read at every start, and the
-// newest of the two goes to both. Nothing is sent to the shell before its copy was read, or is known not to exist.
-const isBlank = (s) => !s.sessions.length && !s.body.length && !s.checks.length && !Object.keys(s.passed).length &&
-  !Object.keys(s.levels).length && !Object.keys(s.moveOk).length && !Object.values(s.clearance).some(Boolean) &&
-  !Object.values(s.blocks).some(Boolean) && JSON.stringify(s.prefs) === JSON.stringify(engine.newState(now()).prefs);
-const summary = (s) => ({ rev: revOf(s), sessions: s.sessions.length, blank: isBlank(s) });
-let nativeOk = false; // the shell's copy is known
-let nativeFailed = false; // it could not be read, or refused a save
-let twoCopies = null; // the shell's log, while the user has to choose
-let lateCopy = null; // the shell's log, read during practice and handled afterwards
-let reading = null;
-let saveTimer = 0;
-function queueNativeSave() {
-  if (!bridge('storage')) return;
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(nativeSave, 400);
-}
-async function nativeSave() {
-  clearTimeout(saveTimer);
-  saveTimer = 0;
-  if (!nativeOk) await readNative();
-  if (!nativeOk) return;
-  clearTimeout(saveTimer); // this save covers it; a refused one must not start a loop
-  saveTimer = 0;
-  const sent = state;
-  try { await bridge('storage')({ action: 'save', text: store.exportText(sent) }); } catch {
-    // Refused: maybe the shell has something newer. Look again at the next change or return to the app.
-    nativeOk = false;
-    nativeFailed = true;
-    ui.base ||= summary(sent);
-    saveUi();
-  }
-}
-/** One read at a time. A failure is tried again at the next change and when the app comes to the front. */
-function readNative() {
-  if (twoCopies || lateCopy) return null;
-  reading ||= (async () => {
-    try {
-      const text = await inTime(bridge('storage')({ action: 'load' }), 10000);
-      if (text === null) { matched(); return; } // nothing saved there yet
-      const found = store.tidy(text, now());
-      if (found.error) throw new Error(found.error);
-      nativeFailed = false;
-      lateCopy = found;
-    } catch { nativeFailed = true; return; } finally { reading = null; }
-    if (!isTab(view) || document.querySelector('dialog') || !useLateCopy() || !root.firstChild) return;
-    if (view === 'body') show('body'); // from the top, where the news is
-    else if (!twoCopies) refresh(view); // the question itself waits on the Body tab
-  })();
-  return reading;
-}
-/** Both places hold the same log now, or will after the next save. */
-function matched() {
-  nativeOk = true;
-  nativeFailed = false;
-  twoCopies = null;
-  if (ui.base) { ui.base = null; saveUi(); }
-  queueNativeSave();
-}
-/** Compares the shell's log with this one. Returns true when the page must be drawn again. */
-function useLateCopy() {
-  if (!lateCopy) return false;
-  const { state: copy, dropped = [] } = lateCopy;
-  lateCopy = null;
-  const base = ui.base || summary(state);
-  const isAhead = !isBlank(copy) && (base.blank || store.pickNewest({ rev: base.rev, sessions: Array(base.sessions).fill(null) }, copy) === copy);
-  if (!isAhead) { matched(); return false; }
-  if (revOf(state) > base.rev && !isBlank(state)) { twoCopies = copy; return true; } // both have something the other lacks
-  state = copy;
-  storageOk = store.save(state);
-  matched();
-  flash = `Your log was restored from the copy on this phone.${dropped.length ? ' A clearance with a date in the future was left out.' : ''}`;
-  return true;
 }
 /** Another log takes over, but it cannot lift a block that is on in the one it replaces. */
 function keepBlock(next, old) {
   const held = engine.trainingBlock(old, now());
   if (!held || (held === 'redflag' && next.blocks.redFlagAt)) return next;
   return engine.setBlock(next, held, held === 'redflag' ? new Date(old.blocks.redFlagAt) : now());
-}
-function copiesCard() {
-  if (!twoCopies) return null;
-  const about = (s) => {
-    const last = s.sessions.map((x) => x.endedAt || x.startedAt).sort((a, b) => new Date(a) - new Date(b)).at(-1);
-    return `${plural(s.sessions.length, 'session')}, ${plural(s.body.length, 'weight')}${last ? `, last trained ${dateText(last)}` : ''}`;
-  };
-  const keep = (mine, other) => () => {
-    twoCopies = null;
-    nativeOk = true;
-    commit({ ...keepBlock(mine, other), rev: Math.max(revOf(mine), revOf(other)) });
-    matched();
-    endSitting();
-    flash = 'Saved. The app uses that log now.';
-    show('body');
-  };
-  const [here, copy] = [state, twoCopies];
-  return h('section', { class: 'card notice', 'aria-labelledby': 'copies' }, h('h2', { id: 'copies' }, 'Which log do you want to keep?'),
-    h('p', null, 'This phone has two different logs. The one you do not keep is removed. Not sure? Export the log on screen in Wins, under Settings, first, then keep the saved copy.'),
-    h('p', null, h('strong', null, 'Saved copy: '), about(copy)), h('p', null, h('strong', null, 'Log on screen: '), about(here)),
-    h('div', { class: 'row' }, button('Keep saved copy', keep(copy, here), 'dark'), button('Keep log on screen', keep(here, copy))));
 }
 const blocked = () => engine.trainingBlock(state, now());
 const block = (kind) => { commit(engine.setBlock(state, kind, now())); ui.screen = null; ui.queue = []; saveUi(); };
@@ -401,7 +285,6 @@ function show(name, args) {
   document.querySelectorAll('dialog').forEach((d) => d.close());
   view = name;
   renderedDay = dayNo(now());
-  if (isTab(name)) useLateCopy();
   if (isTab(name) && ui.screen) { ui.screen = null; saveUi(); } // left practice: ask again next time
   root.className = isTab(name) ? `tabbed tab-${name}` : '';
   root.replaceChildren(...[views[name](args)].flat().filter(Boolean));
@@ -418,7 +301,7 @@ function refresh(name) {
   show(name);
   window.scrollTo(0, y);
 }
-const fullScreen = (title, { red = false, small = '', leave = null } = {}, ...children) => [
+const fullScreen = (title, { red = false, small = '', leave = null }, ...children) => [
   h('header', { class: red ? 'top red' : 'top' }, leave, small && h('div', null, small), heading(title)),
   h('div', { class: 'body' }, children),
 ];
@@ -441,9 +324,6 @@ views.welcome = () => fullScreen('Before you start', {},
 const previewCard = () => h('p', { class: 'card notice' }, h('strong', null, 'Preview: your log may not be kept here.'));
 function storageCard() {
   if (isPreview) return view === 'body' && previewCard();
-  if (nativeFailed && storageOk) {
-    return h('p', { class: 'card' }, 'Your log is saved. The second copy on this phone could not be updated yet. The app tries again by itself. If this note stays, export a backup in Wins, under Settings.');
-  }
   return !storageOk && h('div', { class: 'card notice', role: 'alert' }, h('h3', null, 'Not saved on this phone'),
     h('p', null, 'This browser is not keeping your log. Export a backup in Wins, under Settings, before you close the app.'));
 }
@@ -616,9 +496,8 @@ let openGroup = null; // the part that is zoomed in, while the app stays open
 const currentMap = () => {
   const map = bodyMap(state, content, now());
   // The figure speaks in the user's words, so areas become names here.
-  const named = (m) => ({ ...m, locked: (m.locked || []).map((a) => AREAS[a]) });
-  const each = (list) => Object.fromEntries(Object.entries(list).map(([id, m]) => [id, named(m)]));
-  return { ...map, muscles: each(map.muscles), groups: each(map.groups) };
+  const muscles = Object.fromEntries(Object.entries(map.muscles).map(([id, m]) => [id, { ...m, locked: m.locked.map((area) => AREAS[area]) }]));
+  return { ...map, muscles };
 };
 /** Moves for one muscle that could be started now: unloaded first steps on day one, more after a clearance. */
 function openMoves() {
@@ -627,7 +506,7 @@ function openMoves() {
     return path.milestones.filter((_, i) => states[i] === 'current' || states[i] === 'passed').map((m) => MOVES[m.moveId]);
   }))].filter(canUse);
   return (muscle) => reachable.filter((m) => m.muscles.includes(muscle))
-    .sort((a, b) => a.muscles.indexOf(muscle) - b.muscles.indexOf(muscle)).slice(0, 3).map((m) => m.name.toLowerCase());
+    .sort((a, b) => a.muscles.indexOf(muscle) - b.muscles.indexOf(muscle)).map((m) => m.name.toLowerCase());
 }
 function mapNote(map, today) {
   const modes = new Set(Object.values(map.muscles).map((m) => m.mode));
@@ -667,7 +546,7 @@ function mapSection() {
   const isNew = Object.values(map.muscles).every((m) => m.mode === 'none');
   const today = new Set(blocked() || !isNew ? [] : [...recovery, ...training].filter((i) => canUse(i.move)).flatMap((i) => i.move.muscles));
   const box = h('div');
-  renderMap(box, { map, today, works: openMoves(), open: openGroup, onOpen: (group) => { openGroup = group; tell('haptic', 'light'); } });
+  renderMap(box, { map, today, works: openMoves(), open: openGroup, onOpen: (group) => { openGroup = group; } });
   return h('section', { class: 'map', 'aria-label': 'Body map' }, box, mapNote(map, today), map.bodyKg === null && canScore() && weightPrompt());
 }
 function openScoreInfo() {
@@ -685,11 +564,10 @@ views.body = () => {
   const ask = prompt();
   return [
     redFlagBanner(), h('header', { class: 'top split' }, heading('Your body'), iconButton('info', 'How the numbers work', openScoreInfo)),
-    h('div', { class: 'body' }, storageCard(), copiesCard(), flashCard(), closedCard(), ask,
+    h('div', { class: 'body' }, storageCard(), flashCard(), closedCard(), ask,
       mapSection(), todayCard(), !ask && state.sessions.length > 0 && checkCard()),
   ];
 };
-
 
 /** The coach's own idea, at most once in 3 days. */
 function currentIdea() {
@@ -701,7 +579,7 @@ function suggestionCard() {
   const idea = currentIdea();
   if (!idea) return null;
   const open = () => {
-    if (!chat.at(-1)?.waiting) chat.push({ proposal: idea, safety: null, idea: true });
+    chat.push({ proposal: idea, safety: null, idea: true });
     drawChat();
   };
   return h('div', { class: 'card split' }, h('div', null, h('h3', null, 'Coach suggestion'), h('p', { class: 'dim' }, idea.changes[0].label)),
@@ -762,7 +640,7 @@ function pathSection(path) {
     action = button(`Practise ${move.name.toLowerCase()}`, () => (canUse(move)
       ? start([{ pathId: path.id, milestoneId: milestone.id, moveId: move.id }]) : stepSheet(path, milestone)), 'main');
   }
-  return h('section', { class: 'path stack', 'aria-label': `${path.name} steps` },
+  return h('section', { class: 'stack', 'aria-label': `${path.name} steps` },
     h('p', { class: 'dim' }, path.goal), action,
     h(path.rotate ? 'ul' : 'ol', { class: path.rotate ? 'steps loose' : 'steps', reversed: !path.rotate }, steps));
 }
@@ -889,7 +767,7 @@ function go() {
 
 let flagsAt = -Infinity; // when "None of these" was last answered; never outlives a reload
 /** `back`: opened only to check the list, not to train. It then returns to that tab. */
-views.redFlags = ({ back = null, note = '' } = {}) => fullScreen('Do you have any of these?', { leave: !back && button('Cancel', () => show('body'), 'link leave') },
+views.redFlags = ({ back = null, note = '' } = {}) => fullScreen('Do you have any of these?', { leave: !back && button('Cancel', () => show('body'), 'link') },
   note && h('p', { class: 'card' }, note),
   h('ul', null, RED_FLAGS.map((text) => h('li', null, text))),
   button('None of these', () => {
@@ -912,7 +790,7 @@ views.emergency = () => {
 };
 
 /** Once per move and clearance: the clinician's words next to the move, for the user to compare. */
-views.allowed = ({ move, skip }) => fullScreen('Is this allowed?', { small: move.name, leave: button('Leave, keep for later', () => show('body'), 'link leave') },
+views.allowed = ({ move, skip }) => fullScreen('Is this allowed?', { small: move.name, leave: button('Leave, keep for later', () => show('body'), 'link') },
   allowedCards(move), h('h2', null, move.name), h('p', null, move.how),
   button('This move is within what they allowed', () => { commit(engine.confirmAllowed(move, state, now())); go(); }, 'main'),
   button('No, or not sure: skip it', skip),
@@ -932,7 +810,7 @@ function painForm({ submitText, askNumb = true, onSubmit }) {
   }, 'main'));
 }
 
-views.pain = () => fullScreen('How is it right now?', { leave: button('Cancel', () => show('body'), 'link leave') },
+views.pain = () => fullScreen('How is it right now?', { leave: button('Cancel', () => show('body'), 'link') },
   painForm({
     submitText: 'Continue',
     onSubmit(before, numb) {
@@ -1056,15 +934,13 @@ views.practice = ({ note } = {}) => {
   const trouble = h('div', { class: 'row' },
     button('It pinches', end({ pinch: true, stopped: 'pain' }, 'Stop now.'), 'warn'),
     button('I feel numb', end({ numb: true, stopped: 'numb' }, 'Stop now. Do not train any more today.'), 'warn'));
-  const leave = button('Leave, keep for later', () => show('body'), 'link leave');
+  const leave = button('Leave, keep for later', () => show('body'), 'link');
   const small = `${pathOf(open.pathId).name}${ui.queue.length ? `, ${ui.queue.length} more after this` : ''}`;
 
   if (resting) {
     const clock = h('div', { class: 'clock', role: 'timer', 'aria-label': 'Rest time left' });
     const skip = () => { ui.restSkipped = `${open.id}:${open.sets.length}`; saveUi(); go(); };
-    // The shell rings when the rest ends while the phone is locked.
-    tell('timer', { action: 'start', seconds: Math.max(1, Math.ceil((rest - Date.now()) / 1000)), title: `Rest is over. Next: set ${number} of ${goal.sets}, ${move.name.toLowerCase()}` });
-    cleanUp = () => { stopTimer(); letSleep(); tell('timer', { action: 'cancel' }); };
+    cleanUp = () => { stopTimer(); letSleep(); };
     stopTimer = countdown(clock, rest, () => { beep(); announce(`Rest is over. Set ${number}.`); go(); });
     return fullScreen('Rest', { small: `${move.name}. Next: set ${number} of ${goal.sets}`, leave }, clock,
       button(`Start set ${number}`, skip, 'main'),
@@ -1090,7 +966,6 @@ views.practice = ({ note } = {}) => {
   const confirm = h('div', { class: 'card outline', role: 'group', hidden: true });
   const saveSet = (reps, kg) => {
     updateActive({ sets: [...open.sets, { value: reps, kg, at: now().toISOString() }] });
-    tell('haptic', 'light');
     announce(number >= goal.sets ? 'Last set saved.' : `Set ${number} saved. Rest ${move.restSec} seconds.`);
     go();
   };
@@ -1197,7 +1072,6 @@ function finish(after, numb) {
   if (hurt) endSitting();
   else if (screenFresh()) { ui.screen = { ...ui.screen, at: +now(), before: { ...after } }; saveUi(); } // the newest scores open the next move
   const ids = ui.sitting.includes(open.id) ? ui.sitting : [open.id];
-  if (!hurt && !blocked()) tell('haptic', 'success');
   show('finished', { message, hurt, numb: session.numb, ids });
 }
 
@@ -1232,9 +1106,8 @@ views.finished = ({ message, hurt, numb, ids }) => {
 };
 
 // ---------- coach ----------
-/** The talk so far, while the app stays open: { me } or { proposal, safety, waiting, done }. Never saved. */
+/** The talk so far, while the app stays open: { me } or { proposal, safety, done }. Never saved. */
 const chat = [];
-const nativeModel = () => { const post = bridge('coach'); return post && ((prompt) => post({ prompt })); };
 /** A suggestion fits the log of that moment, so it cannot be applied after leaving the chat or after a newer message. */
 function closeProposals() {
   for (const turn of chat) if (turn.proposal?.nextPrefs && !turn.done) turn.done = 'Not used. Ask again if you still want it.';
@@ -1243,7 +1116,7 @@ function fill(turn, result) {
   if (result.safety === 'emergency') block('redflag');
   if (result.safety === 'numb') block('numb');
   if (result.safety === 'pain') endSitting();
-  Object.assign(turn, { proposal: coach.propose(result, state, content, now()), safety: result.safety, waiting: false });
+  Object.assign(turn, { proposal: coach.propose(result, state, content, now()), safety: result.safety });
   announce(turn.proposal.reply, !!result.safety);
 }
 /** Puts the newest question, or the coach's own idea, at the top, so the answer below it is read from its start. */
@@ -1273,37 +1146,25 @@ function ideas() {
   return [changed && 'Back to normal', !minutes && 'Only 20 minutes', intensity !== 'lighter' && 'Make it easier',
     !focus && 'Focus on pull-ups', 'Show my plan', 'No gym this week'].filter(Boolean).slice(0, 3);
 }
-async function say(said) {
-  if (chat.at(-1)?.waiting) return;
+function say(said) {
   closeProposals();
-  const native = nativeModel();
-  // Warnings and blocks come from the built-in rules at once. They never wait for a model.
-  const first = coach.parse(said, content);
-  const turn = { waiting: true };
-  chat.push({ me: said }, turn);
-  if (!first.safety && !first.intents.length && ASKS_PLAN.test(said)) {
-    Object.assign(turn, { waiting: false, safety: null, proposal: { reply: 'This is your plan now.', changes: prefsText(state.prefs).map((label) => ({ label })), nextPrefs: null } });
-    announce(turn.proposal.reply);
-    drawChat();
+  const command = coach.readCommand(said, content, state);
+  if (command?.open) {
+    show(command.open, { back: 'coach' });
     return;
   }
-  if (first.safety) {
-    fill(turn, first);
-    if (first.safety === 'unsure') {
-      show('redFlags', { back: 'coach', note: 'What you wrote could be a warning sign. Check this list first.' });
-      return;
-    }
-    drawChat();
-    if (first.safety === 'emergency' || !native) return;
-  } else if (native) drawChat();
-  const result = await coach.understand(said, { native, content });
-  if (chat.at(-1) !== turn) return; // a newer message made this answer stale
-  fill(turn, { ...result, safety: first.safety });
-  if (view === 'coach') drawChat();
+  const result = command?.result || coach.parse(said.replace(/^\s*\/+/, ''), content);
+  const turn = {};
+  chat.push({ me: said }, turn);
+  if (command?.show === 'plan' || (!result.safety && !result.intents.length && ASKS_PLAN.test(said))) {
+    Object.assign(turn, { safety: null, proposal: { reply: 'This is your plan now.', changes: prefsText(state.prefs).map((label) => ({ label })), nextPrefs: null } });
+    announce(turn.proposal.reply);
+  } else fill(turn, result);
+  if (result.safety === 'unsure') show('redFlags', { back: 'coach', note: 'What you wrote could be a warning sign. Check this list first.' });
+  else drawChat();
 }
 function chatTurn(turn) {
   if (turn.me) return h('p', { class: 'me' }, h('span', { class: 'sr' }, 'You: '), turn.me);
-  if (turn.waiting) return h('p', { class: 'typing' }, h('span', { class: 'sr' }, 'Coach is thinking'), h('i'), h('i'), h('i'));
   const { proposal, safety, done } = turn;
   const waits = proposal.nextPrefs && !done;
   const finish = (accept) => () => {
@@ -1326,18 +1187,69 @@ views.coach = () => {
     const idea = currentIdea();
     if (idea) chat.push({ proposal: idea, safety: null, idea: true });
   }
-  const text = h('textarea', { rows: 1, maxlength: 500, placeholder: 'Message your coach', 'aria-label': 'Message your coach', enterkeyhint: 'send' });
+  const text = h('textarea', { rows: 1, maxlength: 500, placeholder: 'Message, or type / for commands', 'aria-label': 'Message your coach', enterkeyhint: 'send' });
   text.value = draft;
-  text.addEventListener('input', () => { draft = text.value; });
+  // Typing "/" lists the commands in place of the three ideas. Tapping one sends it, or asks for the choice it needs.
+  const menu = h('div', { class: 'slash', id: 'slash', role: 'listbox', 'aria-label': 'Commands', hidden: true });
+  const ideaRow = !blocked() && h('div', { class: 'ideas' }, ideas().map((idea) => button(idea.replace('-', '\u2011'), () => say(idea), '', { 'aria-label': idea })));
+  let items = [];
+  let at = 0;
+  const mark = () => {
+    [...menu.querySelectorAll('[role=option]')].forEach((row, i) => {
+      row.setAttribute('aria-selected', String(i === at));
+      if (i === at) row.scrollIntoView({ block: 'nearest' });
+    });
+    if (items.length) text.setAttribute('aria-activedescendant', `slash${at}`); else text.removeAttribute('aria-activedescendant');
+  };
+  const list = (closed = false) => {
+    const found = closed ? null : coach.commandMenu(text.value, content, state, !!blocked());
+    const open = !!found && !!(found.items.length || found.note);
+    items = found?.items || [];
+    at = 0;
+    menu.hidden = !open;
+    if (ideaRow) ideaRow.hidden = !!found;
+    menu.replaceChildren(...items.map((item, i) => h('button', { type: 'button', role: 'option', id: `slash${i}`, tabindex: '-1', onclick: () => pick(item) },
+      h('span', null, item.title), item.hint && h('span', { class: 'dim' }, item.hint))), ...(found?.note ? [h('p', { class: 'dim' }, found.note)] : []));
+    menu.scrollTop = 0;
+    mark();
+  };
+  const pick = (item) => {
+    if (item.more) {
+      text.value = draft = `${item.text} `;
+      text.focus();
+      list();
+      announce(`${items.length} choices`);
+      return;
+    }
+    draft = '';
+    text.value = '';
+    say(item.text);
+  };
+  menu.addEventListener('pointerdown', (event) => event.preventDefault()); // keeps the keyboard open
+  menu.addEventListener('mousedown', (event) => event.preventDefault());
+  text.setAttribute('aria-controls', 'slash');
+  text.addEventListener('input', () => { draft = text.value; list(); });
   const send = (event) => {
     event.preventDefault();
+    if (items.length) return pick(items[at]);
     const said = text.value.trim();
     if (!said) return text.focus();
     draft = '';
     text.value = '';
     return say(said);
   };
-  text.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) send(event); });
+  text.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
+    if (items.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      at = (at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
+      mark();
+    } else if (event.key === 'Escape' && !menu.hidden) {
+      event.preventDefault();
+      list(true);
+    } else if (event.key === 'Enter' && !event.shiftKey) send(event);
+  });
+  list();
   // The button calls the handler directly: a sandboxed frame may block form submission.
   return [
     redFlagBanner(), h('header', { class: 'top' }, heading('Coach')),
@@ -1345,9 +1257,9 @@ views.coach = () => {
       chat.length ? chat.map(chatTurn) : h('div', { class: 'hello' }, h('h2', null, 'What should we change?'),
         h('p', { class: 'dim' }, 'Tell me about your time, energy, goals or anything that hurts.'))),
     h('div', { class: 'composer' },
-      !blocked() && h('div', { class: 'ideas' }, ideas().map((idea) => button(idea.replace('-', '\u2011'), () => say(idea), '', { 'aria-label': idea }))),
+      menu, ideaRow,
       h('div', { class: 'box' }, text, h('button', { type: 'button', class: 'send', 'aria-label': 'Send', onclick: send }, icon('send', 24))),
-      h('p', { class: 'dim' }, nativeModel() ? 'On-device model. Nothing leaves this phone.' : 'Built-in rules, not an AI model. Nothing leaves this phone.')),
+      h('p', { class: 'dim' }, 'Built-in rules, not an AI model. Nothing leaves this phone.')),
   ];
 };
 // The iPhone keyboard covers the page instead of shrinking it, so the text box moves up with it.
@@ -1380,7 +1292,7 @@ function lineChart(points, unit, label) {
     mark(0, 'start'), mark(end, 'end'));
 }
 function trendSection() {
-  const checks = engine.recoveryTrend(state).points;
+  const checks = engine.recoveryTrend(state);
   const none = [...ui.noNumb].sort((a, b) => new Date(a.date) - new Date(b.date));
   const every = [...checks, ...none].sort((a, b) => new Date(a.date) - new Date(b.date));
   const pair = (title, points, key, unit) => [
@@ -1433,9 +1345,8 @@ function openExport() {
   const saved = { ...state, lastBackupAt: now().toISOString() };
   const text = store.exportText(saved);
   const name = `mansbattle-${localDay(now())}.json`;
-  const native = bridge('backup');
   let file = null;
-  if (!native) try {
+  try {
     const made = new File([text], name, { type: 'application/json' });
     if (navigator.canShare?.({ files: [made] })) file = made;
   } catch { /* text copy below still works */ }
@@ -1451,14 +1362,7 @@ function openExport() {
       if (ok) markSaved();
       status.textContent = ok ? 'Copied. Paste it into a note or file to keep it.' : 'Copy was blocked. Select the text and copy it by hand.';
     };
-    return [native && button('Share backup file', async () => {
-      try {
-        const reply = await native({ text, name });
-        if (reply === false || reply === 'cancelled') return;
-        markSaved();
-        status.textContent = 'Backup shared.';
-      } catch { status.textContent = 'Sharing did not work here. Copy the text instead.'; }
-    }, 'main'), file && button('Share backup file', async () => {
+    return [file && button('Share backup file', async () => {
       try { await navigator.share({ files: [file] }); markSaved(); status.textContent = 'Backup shared.'; } catch (error) {
         if (error?.name !== 'AbortError') status.textContent = 'Sharing did not work here. Copy the text instead.';
       }
@@ -1538,9 +1442,8 @@ function checkIdle() {
 }
 setInterval(checkIdle, 1000);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') { if (saveTimer) nativeSave(); return; }
+  if (document.visibilityState !== 'visible') return;
   checkIdle();
-  if (bridge('storage') && !nativeOk) readNative();
   if (view === 'practice') keepAwake();
   if ((view === 'body' || view === 'paths') && renderedDay !== dayNo(now()) && !document.querySelector('dialog')) show(view);
 });
@@ -1557,8 +1460,6 @@ if (ui.redFlagAt) { // version 1 kept a warning sign here for one day only
   saveUi();
 }
 if (loaded.recovered) flash = 'The newest copy of your log could not be read. The copy before it is open now.';
-if (bridge('storage')) await Promise.race([readNative(), wait(2000)]); // a slower copy is taken over when it arrives
-tell('timer', { action: 'cancel' }); // left over from before a restart; a rest that still runs starts it again
 if (!ui.noteSeen) show('welcome');
 else if (screenFresh() && (active() ? MOVES[active().moveId] : ui.screen.pending)) go(); // back to the same move, or to the easier pick
 else show('body');

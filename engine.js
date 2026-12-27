@@ -16,9 +16,9 @@
  *   A session cannot raise a level if a later one of that move was not clean or had a bad morning,
  *   or while the move is paused. The first clean loaded session sets the starting weight.
  * - A changed morning answer is only accepted from 'normal' to 'worse'.
- * - finishSession always returns passedMilestone null: passes are decided in setMorning.
- * - detrain returns { state, action:'none'|'repeat'|'lower', gapDays, value, kg }. The caller saves
- *   `state`; calling it again for the same gap does not lower twice. Both value and kg drop 10%.
+ * - Passes are decided in setMorning, not in finishSession.
+ * - detrain returns { state, action:'none'|'repeat'|'lower', gapDays }. The caller saves
+ *   `state`; calling it again for the same gap does not lower twice. Value and kg both drop 10%.
  * - A recovery milestone in a later phase is 'locked' if a clearance is missing, 'later' if only
  *   time is missing. today() lists every recovery step already open (newest 5) as one routine.
  * - prefs.focus puts that path right after recovery on strength and skill days. If the day lacks it,
@@ -31,18 +31,17 @@
  *   used only for the 7-day trouble window.
  * - A clearance made after a red flag is kept in blocks.redFlagCleared, so the red flag still counts
  *   as recent trouble for its 7 days. Sessions dated ahead of `now` count as recent too.
- * - points() takes an optional `now` (default: the current time) for the two "today" flags.
  */
 
-const AREAS = ['back', 'shoulder'];
+export const AREAS = ['back', 'shoulder'];
 const DAY_MS = 864e5;
 const ROTATE_ITEMS = 3;
 
 // ---------- small helpers ----------
-const has = (obj, key) => !!obj && Object.prototype.hasOwnProperty.call(obj, key);
-const isNum = (n) => typeof n === 'number' && Number.isFinite(n);
+export const has = (obj, key) => !!obj && Object.prototype.hasOwnProperty.call(obj, key);
+export const isNum = (n) => typeof n === 'number' && Number.isFinite(n);
 
-function toDate(value) {
+export function toDate(value) {
   // A bare YYYY-MM-DD would be read as UTC; treat it as a local date.
   const m = typeof value === 'string' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   return m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(value);
@@ -65,9 +64,9 @@ const scoresOf = (s) => [s.before, s.after].flatMap((p) => AREAS.map((a) => scor
 
 const isClean = (s) =>
   !!s.endedAt && !s.stopped && !s.numb && !s.pinch && s.sets.length > 0 && scoresOf(s).every((n) => n <= 2);
-const isFlare = (s) =>
-  !!s.numb || !!s.pinch || s.morning === 'worse' || s.stopped === 'pain' || s.stopped === 'numb' ||
-  scoresOf(s).some((n) => n >= 5);
+const isNumbSession = (s) => !!s.numb || s.stopped === 'numb';
+const isPainSession = (s) => !!s.pinch || s.stopped === 'pain' || scoresOf(s).some((n) => n >= 5);
+const isFlare = (s) => isNumbSession(s) || isPainSession(s) || s.morning === 'worse';
 
 const moveSessions = (state, moveId) =>
   state.sessions.filter((s) => s.moveId === moveId && s.endedAt).sort(byTime);
@@ -139,11 +138,6 @@ const flareDays = (state, moveId) =>
   state.sessions.filter((s) => s.moveId === moveId && isFlare(s)).map(sessionDay);
 const within = (later, earlier) => later - earlier >= 0 && later - earlier <= FLARE_DAYS;
 
-export function flareUps(state, moveId, now) {
-  const today = dayNo(now);
-  return flareDays(state, moveId).filter((d) => within(today, d)).length;
-}
-
 export function isPaused(state, moveId, now) {
   const today = dayNo(now);
   const days = flareDays(state, moveId);
@@ -153,8 +147,6 @@ export function isPaused(state, moveId, now) {
 
 // ---------- blocks and the single gate ----------
 const blocksOf = (state) => ({ redFlagAt: null, numbAt: null, painAt: null, ...(state.blocks || {}) });
-const isNumbSession = (s) => !!s.numb || s.stopped === 'numb';
-const isPainSession = (s) => !!s.pinch || s.stopped === 'pain' || scoresOf(s).some((n) => n >= 5);
 
 export function setBlock(state, kind, now) {
   const key = { redflag: 'redFlagAt', numb: 'numbAt', pain: 'painAt' }[kind];
@@ -243,18 +235,16 @@ export function detrain(state, moveId, now) {
   const last = moveSessions(state, moveId).filter((s) => s.sets.length > 0).at(-1);
   const level = has(state.levels, moveId) ? state.levels[moveId] : null;
   const gapDays = last ? dayNo(now) - sessionDay(last) : 0;
-  const result = (action, st, l) => ({
-    state: st, action, gapDays, value: l ? l.value : null, kg: l ? l.kg : 0,
-  });
-  if (!level || gapDays < 7) return result('none', state, level);
-  if (gapDays < 14) return result('repeat', state, level);
-  if (level.easedAfter === last.id) return result('lower', state, level); // already applied
+  const result = (action, next) => ({ state: next, action, gapDays });
+  if (!level || gapDays < 7) return result('none', state);
+  if (gapDays < 14) return result('repeat', state);
+  if (level.easedAfter === last.id) return result('lower', state); // already applied
   const eased = {
     value: Math.max(1, Math.floor((level.value * 9) / 10)),
     kg: Math.floor((level.kg * 9) / 5) / 2, // 90%, rounded down to 0.5 kg
     easedAfter: last.id,
   };
-  return result('lower', { ...state, levels: { ...state.levels, [moveId]: eased } }, eased);
+  return result('lower', { ...state, levels: { ...state.levels, [moveId]: eased } });
 }
 
 // ---------- sessions ----------
@@ -292,7 +282,7 @@ export function finishSession(state, session, content, now) {
   } else if (!isClean(done)) {
     message = 'Session saved. The target stays where it is for now.';
   }
-  return { state: { ...state, sessions, levels }, passedMilestone: null, message };
+  return { state: { ...state, sessions, levels }, message };
 }
 
 export function pendingMorning(state, now) {
@@ -309,7 +299,7 @@ function reachedPass(state, milestone, move) {
   const { value, kg = 0 } = milestone.pass;
   const all = recent.every(
     // Only the move's normal sets count: an extra 'harder' set cannot spoil a pass.
-    (s) => s.morning === 'normal' && s.sets.length >= move.sets && setsReach(s.sets.slice(0, move.sets), move.sets, value, kg),
+    (s) => s.morning === 'normal' && setsReach(s.sets.slice(0, move.sets), move.sets, value, kg),
   );
   return all && startDays.size >= 2 ? recent.at(-1) : null;
 }
@@ -463,12 +453,10 @@ export function today(content, state, now) {
   const plan = (path) => {
     const status = milestoneStatus(path, state, now, content);
     const firstOpen = status.findIndex((s) => s !== 'passed');
-    let index = firstOpen === -1 ? path.milestones.length - 1 : firstOpen;
-    const moveAt = (i) => getMove(content, path.milestones[i].moveId);
-
-    const move = moveAt(index);
+    const milestone = path.milestones[firstOpen === -1 ? path.milestones.length - 1 : firstOpen];
+    const move = getMove(content, milestone.moveId);
     const chosen = move && pick(move);
-    return chosen ? [item(path, path.milestones[index], chosen)] : [];
+    return chosen ? [item(path, milestone, chosen)] : [];
   };
   /** The whole recovery routine: every step whose phase is open and area is cleared, in path order, newest 5. */
   const routine = (path) => {
@@ -521,16 +509,15 @@ export function addCheck(state, { standMin, pinch }, now) {
 }
 
 export function recoveryTrend(state) {
-  const points = (state.checks || []).map((c) => ({ ...c })).sort(byDate);
-  return { first: points[0] || null, latest: points.at(-1) || null, points };
+  return (state.checks || []).map((c) => ({ ...c })).sort(byDate);
 }
 
-// ---------- wins and points ----------
+// ---------- wins ----------
 export function wins(state, content, now) {
   const passed = content.PATHS.flatMap((path) =>
     path.milestones
       .filter((m) => has(state.passed, m.id))
-      .map((m) => ({ id: m.id, name: m.name, pathId: path.id, date: state.passed[m.id] })),
+      .map((m) => ({ name: m.name, pathId: path.id, date: state.passed[m.id] })),
   ).sort(byDate);
 
   const today = dayNo(now);
@@ -551,23 +538,4 @@ export function wins(state, content, now) {
     }
   }
   return { passed, sessionsThisWeek, bodyTrend: state.body.map((b) => ({ ...b })).sort(byDate), bestByMove };
-}
-
-export function points(state, now = new Date()) {
-  const earned = new Set();
-  const byPath = {};
-  // The first session of each kind in a day earns that day's point for its path.
-  for (const s of state.sessions.filter((x) => x.endedAt).sort(byTime)) {
-    const key = `${s.pathId === 'recover' ? 'recovery' : 'training'}:${sessionDay(s)}`;
-    if (earned.has(key)) continue;
-    earned.add(key);
-    byPath[s.pathId] = (byPath[s.pathId] || 0) + 1;
-  }
-  const today = dayNo(now);
-  return {
-    total: earned.size,
-    byPath,
-    trainingToday: earned.has(`training:${today}`),
-    recoveryToday: earned.has(`recovery:${today}`),
-  };
 }

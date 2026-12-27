@@ -2,9 +2,9 @@
  * Saving, loading, export and import. Nothing here throws.
  * load() may add `recovered: true` when the main copy was unreadable and the previous one was used.
  * Unreadable data is never overwritten without first being copied to 'mansbattle.v1.unreadable'.
- * load(), tidy() and importText() also limit what they read: numbers are capped and at most one session stays
+ * load() and importText() also limit what they read: numbers are capped and at most one session stays
  * open (the newest; others are closed as stopped early). A clearance dated in the future makes an
- * import fail; load() and tidy() drop only that clearance, so the log is never lost over one date.
+ * import fail; load() drops only that clearance, so the log is never lost over one date.
  */
 import { newState, dayNo } from './engine.js';
 import { MOVES } from './content.js';
@@ -76,7 +76,6 @@ const isBlocks = (b) =>
   (b.redFlagCleared == null || (isObj(b.redFlagCleared) && isDate(b.redFlagCleared.flaggedAt)));
 
 const FIELDS = {
-  rev: ['change count', (v) => v === undefined || (Number.isSafeInteger(v) && v >= 0)],
   createdAt: ['start date', isDate],
   clearance: ['clearances', (c) => isObj(c) && isClearance(c.back) && isClearance(c.shoulder)],
   sessions: ['sessions', (v) => listOf(isSession)(v) && new Set(v.map((s) => s.id)).size === v.length],
@@ -188,34 +187,4 @@ export function importText(text, now = new Date()) {
   if (error) return { error };
   if (futureClearances(state, now).length) return { error: 'This backup has a clearance dated in the future. Nothing was changed.' };
   return { state: limit(state, now) };
-}
-
-/**
- * The load rule for a copy that did not come from this browser's storage (the phone app's file).
- * Takes text or a state object. `dropped` lists the areas whose clearance had to go.
- */
-export function tidy(input, now = new Date()) {
-  let text = input;
-  if (typeof input !== 'string') {
-    try {
-      text = JSON.stringify(input);
-    } catch {
-      text = '';
-    }
-  }
-  if (!isText(text)) return { error: 'There is no saved data to read.' };
-  const { state, error } = parseState(text.trim());
-  return error ? { error } : { state: limit(state, now), dropped: futureClearances(state, now) };
-}
-
-const revOf = (state) => (state && Number.isSafeInteger(state.rev) && state.rev >= 0 ? state.rev : 0);
-
-/** Count one change. Called on every commit, so two copies can be compared. */
-export const bump = (state) => ({ ...state, rev: revOf(state) + 1 });
-
-/** The copy with more changes; on a tie the one with more sessions, then `a`. A missing copy loses. */
-export function pickNewest(a, b) {
-  if (!a || !b) return a || b || null;
-  const sessions = (s) => (Array.isArray(s.sessions) ? s.sessions.length : 0);
-  return (revOf(b) - revOf(a) || sessions(b) - sessions(a)) > 0 ? b : a;
 }

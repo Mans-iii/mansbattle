@@ -15,7 +15,7 @@ import { SHAPES, BODY, GROUPS, GROUP_TAGS, MUSCLE_TAGS } from './bodyart.js';
 import { STANDARDS, groupChange } from './body.js';
 
 /** Muscle: name and group. */
-export const MUSCLES = {
+const MUSCLES = {
   upchest: ['Upper chest', 'chest'], chest: ['Main chest', 'chest'],
   fdelt: ['Front shoulder', 'shoulders'], sdelt: ['Side shoulder', 'shoulders'], rdelt: ['Rear shoulder', 'shoulders'],
   biceps: ['Biceps', 'arms'], triceps: ['Triceps', 'arms'], forearm: ['Forearms', 'arms'],
@@ -28,11 +28,11 @@ export const MUSCLES = {
 const VIEWS = ['front', 'back'];
 const NS = 'http://www.w3.org/2000/svg';
 const kids = (group) => Object.keys(MUSCLES).filter((id) => MUSCLES[id][1] === group);
-const EMPTY = { mode: 'none', score: null, progress: null, locked: [], lift: null, best: null, marks: null, sessions: 0, isNew: false, change: null };
+const EMPTY = { mode: 'none', score: null, progress: null, isNew: false, change: null };
 
 // ---------- words and numbers ----------
 /** +0.7, −0.3 or 0.0; a true minus sign. */
-export function signed(n, digits = 0) {
+function signed(n, digits = 0) {
   const text = Math.abs(n).toFixed(digits);
   if (Number(text) === 0) return digits ? text : `+${text}`;
   return `${n > 0 ? '+' : '\u2212'}${text}`;
@@ -41,7 +41,7 @@ const valueText = (m) => (m.mode === 'score' ? `${Math.round(m.score)}%` : m.mod
 const spoken = (m) => (m.mode === 'score' ? `strength ${valueText(m)}` : m.mode === 'progress' ? `${valueText(m)} since you started` : 'not trained yet');
 const same = (change) => Math.abs(change) < 0.05;
 /** What one workout did to one muscle: { text, change } in plain words. */
-export function gainText({ mode, before, after, change }) {
+function gainText({ mode, before, after, change }) {
   const isScore = mode === 'score';
   const show = (n) => (isScore ? `${n.toFixed(1)}%` : `${signed(n, 1)}%`);
   if (typeof after !== 'number') return { text: 'Logged. No number for this one yet.', change: '' };
@@ -52,9 +52,9 @@ export function gainText({ mode, before, after, change }) {
 const areaList = (areas) => areas.join(' and ');
 function hint(id, m, bodyKg) {
   if (!STANDARDS[id]) return 'Shows your own change only.';
-  if (m.locked?.length) return `Score opens after your ${areaList(m.locked)} ${m.locked.length > 1 ? 'are' : 'is'} cleared.`;
+  if (m.locked.length) return `Score opens after your ${areaList(m.locked)} ${m.locked.length > 1 ? 'are' : 'is'} cleared.`;
   if (!bodyKg) return 'A score also needs your body weight.';
-  return `Score starts with: ${m.lift || STANDARDS[id].lift}.`;
+  return `Score starts with: ${m.lift}.`;
 }
 
 // ---------- drawing ----------
@@ -85,14 +85,14 @@ const drawView = (view) => svgEl('svg', { viewBox: '0 0 300 640', 'aria-hidden':
   ...Object.entries(SHAPES[view]).flatMap(([id, paths]) => both(() => paths.map((d) => svgEl('path', { class: 'm', 'data-m': id, d })))));
 
 /** Weak to strong: --m0 at 0%, --mid at 50% (median), --m1 at 100%. The dark theme ends in a light purple, so it stays visible. */
-const shade = (p) => (p <= 50 ? `color-mix(in oklab,var(--mid) ${Math.max(0, p) * 2}%,var(--m0))`
-  : `color-mix(in oklab,var(--m1) ${Math.min(100, (p - 50) * 2)}%,var(--mid))`);
+const shade = (p) => (p <= 50 ? `color-mix(in oklab,var(--mid) ${p * 2}%,var(--m0))`
+  : `color-mix(in oklab,var(--m1) ${(p - 50) * 2}%,var(--mid))`);
 const fillOf = (m) => (m.mode === 'score' ? shade(m.score) : m.mode === 'progress' ? 'var(--moved)' : 'var(--none)');
 
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const NEAR = 40; // px: a tap this close to a tag counts as a tap on it
 
-export function render(container, { map, before = map, gains = null, onOpen = () => {}, open: startOpen = null, today = new Set(), works = () => [] }) {
+export function render(container, { map, before, gains = null, onOpen = () => {}, open: startOpen = null, today = new Set(), works }) {
   const trained = gains && new Map(gains.map((g) => [g.muscle, g]));
   const trainedGroups = gains && [...new Set(gains.map((g) => MUSCLES[g.muscle][1]))];
   /** A muscle or group as { mode, score|progress, isNew, change }. isNew: a first number, with nothing to compare to. */
@@ -114,7 +114,7 @@ export function render(container, { map, before = map, gains = null, onOpen = ()
 
   const svgs = Object.fromEntries(VIEWS.map((v) => [v, drawView(v)]));
   const figures = Object.fromEntries(VIEWS.map((v) => [v, el('figure', { 'data-view': v }, svgs[v], el('figcaption', {}, v === 'front' ? 'Front' : 'Back'))]));
-  const tagBox = el('div', { class: 'tags' });
+  const tagBox = el('div');
   const fig = el('div', { class: 'fig' }, figures.front, figures.back, tagBox);
   const title = el('h2', { tabindex: '-1' });
   const back = el('button', { type: 'button', onclick: () => go(null) }, 'Whole body');
@@ -126,7 +126,7 @@ export function render(container, { map, before = map, gains = null, onOpen = ()
   const nameOf = (id) => (open ? MUSCLES[id][0] : GROUPS[id][0]);
   const at = (id) => {
     if (trained) return stageOf(open ? trained.get(id) : compared[id], isDone);
-    return (open ? map.muscles : map.groups)[id] || EMPTY;
+    return (open ? map.muscles : map.groups)[id];
   };
   const ids = () => {
     if (open) return kids(open).filter((id) => !trained || trained.has(id));
@@ -203,7 +203,7 @@ export function render(container, { map, before = map, gains = null, onOpen = ()
 
   // ---------- list ----------
   function row(id) {
-    const m = map.muscles[id] || EMPTY;
+    const m = map.muscles[id];
     const name = el('span', { class: 'mname' }, MUSCLES[id][0]);
     if (trained) {
       const { text, change } = gainText(trained.get(id));
@@ -212,9 +212,9 @@ export function render(container, { map, before = map, gains = null, onOpen = ()
     const isScore = m.mode === 'score';
     const names = works(id);
     const small = isScore
-      ? [`${m.lift || STANDARDS[id].lift}: ${m.best.toFixed(1)} kg for one rep, estimated from your sets.`, m.marks && ` 50% is ${Math.round(m.marks[0])} kg, 100% is ${Math.round(m.marks[1])} kg.`]
+      ? [`${m.lift}: ${m.best.toFixed(1)} kg for one rep, estimated from your sets.`, ` 50% is ${Math.round(m.marks[0])} kg, 100% is ${Math.round(m.marks[1])} kg.`]
       : [m.mode === 'none' && names.length ? `Try ${names[0]}.` : hint(id, m, map.bodyKg)];
-    const bar = isScore && el('span', { class: 'bar' }, el('i', { style: `width:${Math.min(100, m.score)}%` }), el('b'));
+    const bar = isScore && el('span', { class: 'bar' }, el('i', { style: `width:${m.score}%` }), el('b'));
     return el('div', { class: 'mrow', 'data-id': id }, name,
       m.mode === 'none' ? el('span', { class: 'none-yet' }, 'Not trained yet') : el('span', { class: 'n' }, valueText(m)),
       bar, el('small', {}, ...small));
@@ -224,22 +224,22 @@ export function render(container, { map, before = map, gains = null, onOpen = ()
   }
 
   // ---------- whole picture ----------
-  function draw(pop) {
+  function draw() {
     const used = open ? new Set(ids().map((id) => MUSCLE_TAGS[id][0])) : new Set(VIEWS);
     VIEWS.forEach((v) => { figures[v].hidden = !used.has(v); });
     fig.classList.toggle('zoom', !!open);
     fig.classList.toggle('one', used.size === 1);
     top.hidden = !open;
-    const group = open && (map.groups[open] || EMPTY);
+    const group = open && map.groups[open];
     title.replaceChildren(...(open ? [GROUPS[open][0], group.mode !== 'none' && !trained ? el('span', { class: 'n' }, valueText(group)) : ''] : []).filter(Boolean));
     paint();
     drawList();
-    drawTags(pop);
+    drawTags();
   }
   function paint() {
     shapes.forEach((s) => {
       const id = s.dataset.m;
-      const m = trained?.has(id) && !isDone ? stageOf(trained.get(id), false) : map.muscles[id] || EMPTY;
+      const m = trained?.has(id) && !isDone ? stageOf(trained.get(id), false) : map.muscles[id];
       const planned = !open && m.mode === 'none' && today.has(id);
       s.style.fill = planned ? `url(#plan-${s.closest('figure').dataset.view})` : fillOf(m);
       s.classList.toggle('has', m.mode !== 'none');

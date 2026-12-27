@@ -4,7 +4,6 @@
   "description": "A body map of your training, with a log and safety checks.",
   "id": "./",
   "start_url": "./",
-  "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#ffffff",

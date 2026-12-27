@@ -1,5 +1,5 @@
 /**
- * Body map scores. Pure: no imports, no storage, no DOM, inputs are never mutated.
+ * Body map scores. Pure: no storage, no DOM, inputs are never mutated.
  *
  * Where the contract was open, the more careful reading was taken:
  * - A usable session has ended (not in the future), has sets, no numb or pinch, was not stopped for
@@ -11,13 +11,13 @@
  * - workoutGain: `before` is null when there was nothing to compare with (first session, or first
  *   score). `change` is then 0: a first score is a starting point, not a gain.
  *   In progress mode `after` is `before` moved by the direct comparison with the previous session, so
- *   the sign is always right. `moves` counts the moves compared (the benchmark lift in score mode).
+ *   the sign is always right.
  * - byMove holds a muscle's progress per move (0 after one session). groupChange compares only the moves
  *   in both maps, so starting a new move never looks like a loss.
  */
+import { AREAS, dayNo, has, isLocked, isNum, toDate } from './engine.js';
 
 const SCORE_DAYS = 90;
-const AREAS = ['back', 'shoulder'];
 
 /** Strength Level, men, one-rep max in kg: [median, elite] at 70 and 75 kg body weight. */
 const std = (lift, m70, e70, m75, e75) => ({ lift, kg70: [m70, e70], kg75: [m75, e75] });
@@ -56,20 +56,8 @@ const GROUP_OF = Object.fromEntries(
 );
 
 // ---------- small helpers ----------
-const has = (obj, key) => !!obj && Object.prototype.hasOwnProperty.call(obj, key);
-const isNum = (n) => typeof n === 'number' && Number.isFinite(n);
 const round1 = (n) => Math.round((n + Number.EPSILON) * 10) / 10 || 0; // never -0
 const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
-
-function toDate(value) {
-  // A bare YYYY-MM-DD would be read as UTC; treat it as a local date.
-  const m = typeof value === 'string' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  return m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(value);
-}
-function dayNo(value) {
-  const d = toDate(value);
-  return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);
-}
 
 // ---------- the score ----------
 /** [median, elite] for this body weight, or null for a muscle with no ranking. */
@@ -112,12 +100,6 @@ function percentChange(from, to, move) {
   return start > 0 ? (measure(to) / start - 1) * 100 : null;
 }
 
-const isCleared = (state, area) => {
-  const c = state.clearance && state.clearance[area];
-  return !!c && ['by', 'date', 'allowed'].every((k) => typeof c[k] === 'string' && c[k].trim() !== '') &&
-    !Number.isNaN(+toDate(c.date));
-};
-
 function bodyWeight(state, today) {
   const known = (state.body || []).filter((b) => isNum(b.kg) && b.kg > 0 && dayNo(b.date) <= today);
   // The latest entry; on a tie the one written last.
@@ -135,7 +117,7 @@ export function bodyMap(state, content, now) {
   const bodyKg = bodyWeight(state, today);
   const moves = Object.values(content.MOVES);
   const usable = usableSessions(state, content, today);
-  const trains = (s, id) => (content.MOVES[s.moveId].muscles || []).includes(id);
+  const trains = (s, id) => content.MOVES[s.moveId].muscles.includes(id);
 
   /** Percent change per move, first usable session to the latest one. Null until there are two to compare. */
   const changes = new Map();
@@ -158,11 +140,10 @@ export function bodyMap(state, content, now) {
       mode: score !== null ? 'score' : mine.length ? 'progress' : 'none',
       score,
       progress: !mine.length ? null : moved.length ? round1(mean(moved)) : 0,
-      locked: bench ? AREAS.filter((a) => bench.requires.includes(a) && !isCleared(state, a)) : [],
+      locked: bench ? isLocked(bench, state) : [],
       lift: has(STANDARDS, id) ? STANDARDS[id].lift : null,
       best: best > 0 ? round1(best) : null,
       marks: m && m.map(round1),
-      sessions: mine.length,
       byMove: Object.fromEntries(Object.entries(byMove).map(([k, n]) => [k, n ?? 0])),
     };
   }
@@ -176,9 +157,6 @@ export function bodyMap(state, content, now) {
       mode: scores.length ? 'score' : progress.length ? 'progress' : 'none',
       score: scores.length ? round1(mean(scores)) : null,
       progress: progress.length ? round1(mean(progress)) : null,
-      locked: AREAS.filter((a) => members.some((x) => x.locked.includes(a))),
-      lift: null, best: null, marks: null,
-      sessions: usable.filter((s) => list.some((k) => trains(s, k))).length,
     };
   }
   return { bodyKg, muscles, groups };
@@ -209,28 +187,27 @@ export function workoutGain(state, sessionIds, content, now) {
 
   const gainOf = (muscle) => {
     const { mode } = fresh[muscle];
-    if (mode === 'none') return { mode, before: null, after: null, moves: 0 };
+    if (mode === 'none') return { mode, before: null, after: null };
     if (mode === 'score') {
       const before = old[muscle].mode === 'score' ? old[muscle].score : null;
-      const lifted = usable.some((s) => ids.has(s.id) && content.MOVES[s.moveId].std === muscle);
-      return { mode, before, after: fresh[muscle].score, moves: before !== null && lifted ? 1 : 0 };
+      return { mode, before, after: fresh[muscle].score };
     }
-    const pairs = [...compared].filter(([id]) => (content.MOVES[id].muscles || []).includes(muscle)).map(([, pair]) => pair);
-    if (!pairs.length) return { mode, before: null, after: fresh[muscle].progress, moves: 0 };
-    return { mode, before: round1(mean(pairs.map((p) => p.before))), after: round1(mean(pairs.map((p) => p.after))), moves: pairs.length };
+    const pairs = [...compared].filter(([id]) => content.MOVES[id].muscles.includes(muscle)).map(([, pair]) => pair);
+    if (!pairs.length) return { mode, before: null, after: fresh[muscle].progress };
+    return { mode, before: round1(mean(pairs.map((p) => p.before))), after: round1(mean(pairs.map((p) => p.after))) };
   };
-  const lists = done.map((s) => content.MOVES[s.moveId].muscles || []);
+  const lists = done.map((s) => content.MOVES[s.moveId].muscles);
   const order = [...new Set([...lists.map((l) => l[0]), ...lists.flat()])].filter((id) => has(GROUP_OF, id));
   return order.map((muscle) => {
-    const { mode, before, after, moves } = gainOf(muscle);
-    return { muscle, group: GROUP_OF[muscle], mode, before, after, change: before === null ? 0 : round1(after - before), moves };
+    const { mode, before, after } = gainOf(muscle);
+    return { muscle, mode, before, after, change: before === null ? 0 : round1(after - before) };
   });
 }
 
 /** A member's numbers in both maps, or null when they are not the same kind. */
 function memberPair(a, b, mode) {
   if (!a || !b || a.mode !== mode || b.mode !== mode || !isNum(a[mode]) || !isNum(b[mode])) return null;
-  if (mode === 'score' || !a.byMove || !b.byMove) return [a[mode], b[mode]];
+  if (mode === 'score') return [a[mode], b[mode]];
   const shared = Object.keys(b.byMove).filter((id) => has(a.byMove, id));
   return shared.length ? [a, b].map((m) => mean(shared.map((id) => m.byMove[id]))) : null;
 }
