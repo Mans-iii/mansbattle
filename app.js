@@ -106,19 +106,23 @@ const yesNo = (legend) => {
 const readNumber = (text) => (/^\d+([.,]\d+)?$/.test(text.trim()) ? Number(text.trim().replace(',', '.')) : NaN);
 
 const LINE = { fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+// The four tab icons are one set: fine even lines, round ends. Shapes marked 'tint' get a soft fill on the open tab.
+const FINE = { ...LINE, 'stroke-width': 1.6 };
+const TINT = { ...FINE, class: 'tint' };
 const ICONS = {
   lock: () => [h('rect', { x: 6, y: 11, width: 12, height: 9, rx: 1.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 2 }),
     h('path', { d: 'M9 11V8a3 3 0 0 1 6 0v3', fill: 'none', stroke: 'currentColor', 'stroke-width': 2 })],
   play: () => [h('path', { d: 'M8 5l12 7-12 7z', fill: 'currentColor' })],
   check: () => [h('path', { d: 'M5 12l5 5 9-10', fill: 'none', stroke: 'currentColor', 'stroke-width': 3 })],
   later: () => [h('circle', { cx: 12, cy: 12, r: 4, fill: 'currentColor' })],
-  body: () => [h('circle', { cx: 12, cy: 5, r: 3, fill: 'currentColor' }), h('path', { d: 'M5 10h14M12 10v6M12 16l-3 6M12 16l3 6', ...LINE })],
-  paths: () => [h('path', { d: 'M4 20h5v-5h5v-5h6', ...LINE }), h('path', { d: 'M17 4l4 0 0 4', ...LINE })],
-  coach: () => [h('path', { d: 'M4 5h16v11h-9l-5 4v-4H4z', ...LINE })],
+  body: () => [h('circle', { cx: 12, cy: 4.9, r: 2.3, ...TINT }), h('path', { d: 'M5.2 9.3c2 .9 4.3 1.3 6.8 1.3s4.8-.4 6.8-1.3', ...FINE }),
+    h('path', { d: 'M9.7 10.5v4.4L8.3 20.8M14.3 10.5v4.4l1.4 5.9', ...FINE })],
+  paths: () => [h('path', { d: 'M8.3 18.2h6.4a3.1 3.1 0 0 0 0-6.2H9.3a3.1 3.1 0 0 1 0-6.2h6.4', ...FINE }), h('circle', { cx: 6, cy: 18.2, r: 2.3, ...TINT }), h('circle', { cx: 18, cy: 5.8, r: 2.3, ...TINT })],
+  coach: () => [h('path', { d: 'M12 4.2c4.8 0 8.4 3.1 8.4 7.2s-3.6 7.2-8.4 7.2c-1.1 0-2.1-.15-3-.45L4.9 19.8l.95-3.5C4.4 15 3.6 13.3 3.6 11.4c0-4.1 3.6-7.2 8.4-7.2z', ...TINT })],
   send: () => [h('path', { d: 'M12 19V5M6 11l6-6 6 6', ...LINE })],
   info: () => [h('circle', { cx: 12, cy: 12, r: 9, ...LINE }), h('path', { d: 'M12 11v5M12 7.6v.2', ...LINE })],
   settings: () => [h('path', { d: 'M4 8h9M19 8h1M4 16h1M11 16h9', ...LINE }), h('circle', { cx: 16, cy: 8, r: 2.6, ...LINE }), h('circle', { cx: 8, cy: 16, r: 2.6, ...LINE })],
-  wins: () => [h('path', { d: 'M4 19l5-6 4 3 7-10', ...LINE }), h('path', { d: 'M15 6h5v5', ...LINE })],
+  wins: () => [h('path', { d: 'M8.6 13.6L7.4 20.6l4.6-2.5 4.6 2.5-1.2-7', ...FINE }), h('circle', { cx: 12, cy: 9, r: 5.5, ...TINT })],
 };
 const icon = (name, size = 26) => h('svg', { viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': 'true' }, ICONS[name]());
 

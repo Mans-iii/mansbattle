@@ -1,6 +1,6 @@
 // Offline copy of every file. Raise VERSION whenever any file changes.
 const PREFIX = 'mansbattle-';
-const VERSION = `${PREFIX}6`;
+const VERSION = `${PREFIX}7`;
 const FILES = ['./', './styles.css', './app.js', './bodymap.js', './bodyart.js', './body.js', './engine.js', './store.js', './coach.js', './content.js',
   './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-512.png'];
 

@@ -142,9 +142,9 @@ fieldset legend{padding:0;margin-bottom:8px;font-size:19px}
 .goal.passed .node{border-color:var(--ink)}
 
 #tabs{position:fixed;left:0;right:0;bottom:0;z-index:3;background:var(--bg);border-top:1px solid var(--line);display:flex;justify-content:center;padding:4px 8px calc(4px + var(--foot))}
-#tabs button{flex:1;max-width:140px;border:0;background:none;color:var(--dim);min-height:56px;padding:6px 2px;font-size:15px;display:grid;justify-items:center;gap:2px}
-#tabs button[aria-current=page]{color:var(--accent)}
-#tabs button[aria-current=page] span{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px}
+#tabs button{flex:1;max-width:140px;border:0;background:none;color:var(--dim);min-height:54px;padding:7px 2px 5px;font-size:12px;font-weight:500;letter-spacing:.01em;display:grid;justify-items:center;align-content:center;gap:4px}
+#tabs button[aria-current=page]{color:var(--accent);font-weight:700}
+#tabs button[aria-current=page] .tint{fill:currentColor;fill-opacity:.28}
 
 .scale{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
 .pick{position:relative;display:block}
