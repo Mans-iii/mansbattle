@@ -41,8 +41,8 @@ export function exercise(id) {
   return ready.get(id);
 }
 
-/** A moving person in a <canvas>. Tap to pause. Stands still for people who turned motion off. */
-export function figure({ id, name, muscles }) {
+/** A moving person in a <canvas>. Tap to pause. Stands still for people who turned motion off. failed() runs if it cannot be drawn. */
+export function figure({ id, name, muscles }, failed) {
   start();
   const now = exercise(id);
   const cv = document.createElement('canvas');
@@ -64,7 +64,9 @@ export function figure({ id, name, muscles }) {
     seen = cv.isConnected;
     if (on && near && last) ms += Math.min(60, time - last);
     last = time;
-    if (seen && near && (on || !look)) { look ||= lookOf(cv.parentNode); show(now, muscles, ms, cv, look); }
+    if (seen && near && (on || !look)) {
+      try { look ||= lookOf(cv.parentNode); show(now, muscles, ms, cv, look); } catch { failed?.(); return; }
+    }
     requestAnimationFrame(step);
   };
   cv.className = 'human';
