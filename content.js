@@ -110,7 +110,7 @@ const moveList = [
     'Step up to the bar and start with your shoulders drawn down. Pull until your chin is over the bar, then lower slowly without swinging. Stop if your shoulder pinches, or before your form slips.',
     { low: 1, high: 5, restSec: 150, requires: [S], easier: 'lowering-pullup', place: 'gym' }),
   move('tree-pullup', 'Tree pull-up',
-    'Pick a thick, living, dry branch you can reach from the ground, over clear, level ground, and test it with part of your weight. Pull up smoothly, lower slowly and step down. Stop if the branch moves or cracks, your grip slips or your shoulder pinches.',
+    'Pick a thick, living, dry branch you can reach from the ground, over clear, level ground. Test it with part of your weight, then pull up smoothly, lower slowly and step down. Stop if the branch moves or cracks, your grip slips or your shoulder pinches.',
     { low: 1, high: 3, restSec: 150, requires: [S], easier: 'bar-pullup' }),
 
   // Press
@@ -185,7 +185,7 @@ const moveList = [
     'Sit tall with a very light dumbbell in each hand; log the weight of one dumbbell. Lift your arms out to the side, staying below shoulder height, then lower slowly. Stop if your shoulder pinches, or when only about 3 are left.',
     gymLift(1, [S], 'forearm-rotation')),
   move('hip-thrust', 'Barbell hip thrust',
-    'Rest your upper back on a steady bench with a padded bar across your hips. Squeeze your bottom to lift your hips without arching your back, then lower slowly; log the bar and plates together. Stop if pain builds, you feel numb or only about 3 are left.',
+    'Rest your upper back on a steady bench with a padded bar across your hips; log the bar and plates together. Squeeze your bottom to lift your hips without arching your back, then lower slowly. Stop if pain builds, you feel numb or only about 3 are left.',
     gymLift(5, [B], 'bridge', { restSec: 90 })),
   move('calf-raise', 'Machine calf raise',
     'Stand with the pads on your shoulders and the front of your feet on the step. Rise onto your toes, then lower slowly. Stop if your back or shoulder hurts, you feel numb or only about 3 are left.',

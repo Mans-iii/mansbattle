@@ -159,6 +159,11 @@ fieldset legend{padding:0;margin-bottom:8px;font-size:18.05px}
 .stepper button{font-size:24.7px;padding:0}
 .clock{font:700 83.6px/1 var(--head);font-variant-numeric:tabular-nums;text-align:center;color:var(--accent)}
 .dock{position:sticky;bottom:0;z-index:4;background:var(--bg);display:grid;gap:8px;margin:0 calc(-1*var(--side)) -28px;padding:12px var(--side) calc(12px + var(--foot));border-top:1px solid var(--line)}
+.mover{aspect-ratio:4/3;width:min(100%,340px);margin:0 auto;background:var(--field);border-radius:18px;overflow:hidden}
+.target~.mover{width:min(100%,280px)}
+.human{display:block;width:100%}
+.how{padding-left:18px}.how li{padding-left:2px}.how li+li{margin-top:6px}.how ::marker{color:var(--accent)}
+html:has(.dock){scroll-padding-bottom:160px}
 .nums{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .nums .big{font-size:30.4px}
 .plain{list-style:none;padding:0;display:grid;gap:10px}.plain li{margin:0}

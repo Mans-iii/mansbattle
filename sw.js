@@ -1,7 +1,9 @@
-// Offline copy of the app. Icons are only needed for installing, so they stay out. Raise VERSION whenever any file changes.
+// Offline copy of the app. Raise VERSION whenever any file changes.
 const PREFIX = 'mansbattle-';
-const VERSION = `${PREFIX}9`;
-const FILES = ['./', './styles.css', './app.js', './bodymap.js', './bodyart.js', './body.js', './engine.js', './store.js', './coach.js', './content.js'];
+const VERSION = `${PREFIX}10`;
+const FILES = ['./', './styles.css', './app.js', './bodymap.js', './bodyart.js', './body.js', './engine.js', './store.js', './coach.js', './content.js',
+  './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-512.png',
+  './human/index.js', './human/bodies.js', './human/exercises.js', './human/motion.js', './human/skeleton.js', './human/shape.js', './human/stage.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(VERSION).then((cache) =>

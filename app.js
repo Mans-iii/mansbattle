@@ -156,6 +156,12 @@ const pathOf = (id) => PATHS.find((p) => p.id === id);
 /** What the clinician allowed, for each area this move needs. */
 const allowedCards = (move) => move.requires.filter((a) => state.clearance[a]).map((a) =>
   h('p', { class: 'card' }, `Allowed for your ${AREAS[a]} by ${state.clearance[a].by}: ${state.clearance[a].allowed}`));
+/** The figure doing the move, then its how-to as points. The box holds its place until the figure is there, and goes if it cannot be drawn. */
+function showMove(move) {
+  const box = h('div', { class: 'mover' });
+  import('./human/index.js').then(({ figure }) => { if (box.isConnected) box.append(figure(move)); }).catch(() => box.remove());
+  return [box, h('ul', { class: 'how' }, move.how.split(/(?<=[.!?])\s+/).map((text) => h('li', null, text)))];
+}
 const milestoneOf = (id) => PATHS.flatMap((p) => p.milestones).find((m) => m.id === id);
 
 const webLink = (text, url) => h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text);
@@ -686,7 +692,7 @@ function stepSheet(path, milestone) {
       ? `This opens in week ${milestone.phase === 2 ? 5 : 9} of recovery.` : 'Pass the steps below it first.')];
     if (paused) return [...intro, h('p', null, h('strong', null, 'Paused for a week.'), ' This move flared up twice in 7 days. If it keeps happening, see a doctor or physio.'),
       easier && practise(easier, `Practise ${easier.name.toLowerCase()} instead`, 'main')];
-    return [...intro, h('p', null, move.how), ...allowed, practise(move, status === 'passed' ? 'Practise again' : `Practise ${move.name.toLowerCase()}`, 'main')];
+    return [...intro, ...showMove(move), ...allowed, practise(move, status === 'passed' ? 'Practise again' : `Practise ${move.name.toLowerCase()}`, 'main')];
   });
 }
 
@@ -791,7 +797,7 @@ views.emergency = () => {
 
 /** Once per move and clearance: the clinician's words next to the move, for the user to compare. */
 views.allowed = ({ move, skip }) => fullScreen('Is this allowed?', { small: move.name, leave: button('Leave, keep for later', () => show('body'), 'link') },
-  allowedCards(move), h('h2', null, move.name), h('p', null, move.how),
+  allowedCards(move), h('h2', null, move.name), showMove(move),
   button('This move is within what they allowed', () => { commit(engine.confirmAllowed(move, state, now())); go(); }, 'main'),
   button('No, or not sure: skip it', skip),
   h('p', { class: 'dim' }, 'If you are not sure, ask the person who cleared you.'));
@@ -1020,18 +1026,17 @@ views.practice = ({ note } = {}) => {
   }
 
   const easier = easierOf(move);
+  const weightBox = weight && stepper(weight, move.stepKg, 'weight');
   return fullScreen(move.name, { small, leave },
     note && h('p', { class: 'card' }, note), allowedCards(move),
     h('div', { class: 'target' },
       h('div', null, h('div', { class: 'big' }, String(goal.value)), h('span', null, `${unit.toLowerCase()}${move.perSide ? ' each side' : ''}`)),
       h('div', null, h('div', { class: 'big mid' }, `Set ${number}`), h('span', null, `of ${goal.sets}${goal.kg ? `, ${goal.kg} kg` : ''}`))),
-    h('p', null, move.how),
     timerBox,
+    goal.kg === 0 && weightBox, // Done is always in reach, so a first weight has to be seen without scrolling
+    showMove(move),
     stepper(value, move.unit === 'seconds' ? 5 : 1, unit.toLowerCase()),
-    weight && stepper(weight, move.stepKg, 'weight'),
-    error.node,
-    confirm, done,
-    trouble,
+    goal.kg > 0 && weightBox,
     h('div', { class: 'row' },
       easier && button('Swap for easier', () => {
         ui.queue.unshift({ pathId: open.pathId, milestoneId: open.milestoneId, moveId: easier.id, eased: true });
@@ -1039,7 +1044,8 @@ views.practice = ({ note } = {}) => {
         if (open.sets.length) closeForSwap(); else dropActive();
         go();
       }),
-      button('Stop early', end({ stopped: 'early' }))));
+      button('Stop early', end({ stopped: 'early' }))),
+    h('div', { class: 'dock' }, error.node, confirm, done, trouble));
 };
 
 // ---------- after practice ----------
