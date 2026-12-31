@@ -10,7 +10,6 @@
  *   queue    moves still to come in this sitting
  *   sitting  ids of the sessions of this sitting, for the "What you trained" screen
  *   eased    id of an open session that is already the easier move
- *   fewer    {id, value} the lower target the user picked for one open session
  *   noNumb   [{date, pinch}] weekly checks without numbness: they have no onset time to store as a check
  * Every way into practice goes through go(), and go() asks engine.canTrain.
  */
@@ -165,7 +164,7 @@ const webLink = (text, url) => h('a', { href: url, target: '_blank', rel: 'noope
 // ---------- saved data ----------
 /** Shown inside another page: storage may be missing, or cleared when that page closes. */
 const isPreview = window.self !== window.top;
-const APP_VERSION = 11; // the same number as in sw.js
+const APP_VERSION = 12; // the same number as in sw.js
 const loaded = store.load(now());
 let state = loaded.state;
 let storageOk = loaded.ok;
@@ -178,7 +177,7 @@ function writeKey(key, value) {
 }
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const savedUi = readKey(UI_KEY);
-const ui = { noteSeen: false, pathId: null, screen: null, queue: [], sitting: [], eased: null, fewer: null, noNumb: [], restSkipped: null, ...(isRecord(savedUi) ? savedUi : {}) };
+const ui = { noteSeen: false, pathId: null, screen: null, queue: [], sitting: [], eased: null, noNumb: [], restSkipped: null, ...(isRecord(savedUi) ? savedUi : {}) };
 if (!isRecord(ui.screen) || !isRecord(ui.screen.before)) ui.screen = null;
 ui.queue = (Array.isArray(ui.queue) ? ui.queue : []).filter((i) => i && MOVES[i.moveId] && milestoneOf(i.milestoneId) && pathOf(i.pathId));
 ui.sitting = (Array.isArray(ui.sitting) ? ui.sitting : []).filter((id) => typeof id === 'string');
@@ -878,7 +877,7 @@ views.practice = ({ note } = {}) => {
   const open = active();
   const move = MOVES[open.moveId];
   const planned = engine.target(move, state);
-  const goal = { ...planned, value: ui.fewer?.id === open.id ? ui.fewer.value : ui.screen.fewer ? fewerOf(planned.value) : planned.value };
+  const goal = { ...planned, value: ui.screen.fewer ? fewerOf(planned.value) : planned.value };
   const number = open.sets.length + 1;
   const rest = open.sets.length ? +new Date(open.sets.at(-1).at) + move.restSec * 1000 : 0;
   const resting = rest > Date.now() && ui.restSkipped !== `${open.id}:${open.sets.length}`;
@@ -886,20 +885,7 @@ views.practice = ({ note } = {}) => {
   keepAwake();
   cleanUp = () => { stopTimer?.(); letSleep(); };
 
-  const end = (changes, urgent) => () => { updateActive(changes); if (changes.numb) block('numb'); if (urgent) announce(urgent, true); show('after'); };
-  /** A pinch goes into the log. What happens next is the user's pick. */
-  const pinched = () => {
-    updateActive({ pinch: true });
-    const less = fewerOf(goal.value);
-    openSheet('What do you want to change?', (close) => [
-      less < goal.value && button(`Do ${less} ${move.unit === 'seconds' ? 'seconds' : 'reps'} instead of ${goal.value}`, () => { ui.fewer = { id: open.id, value: less }; saveUi(); close(); go(); }, 'main'),
-      button('Change the exercise', () => { close(); openSwap(move); }, 'dark'),
-      button('Stop this exercise', () => { close(); end({ stopped: 'early' })(); }),
-      h('p', { class: 'dim' }, PAIN_ADVICE)], 'Keep going');
-  };
-  const trouble = h('div', { class: 'row' },
-    button('It pinches', pinched, 'warn'),
-    button('I feel numb', end({ numb: true, stopped: 'numb' }, 'Stop now. Do not train any more today.'), 'warn'));
+  const stopEarly = () => { updateActive({ stopped: 'early' }); show('after'); };
   const leave = button('Leave, keep for later', () => show('body'), 'link');
   const small = `${pathOf(open.pathId).name}${ui.queue.length ? `, ${ui.queue.length} more after this` : ''}`;
 
@@ -910,7 +896,7 @@ views.practice = ({ note } = {}) => {
     stopTimer = countdown(clock, rest, () => { beep(); announce(`Rest is over. Set ${number}.`); if (!document.querySelector('dialog')) go(); }); // an open choice stays open
     return fullScreen('Rest', { small: `${move.name}. Next: set ${number} of ${goal.sets}`, leave }, clock,
       button(`Start set ${number}`, skip, 'main'),
-      button('Undo last set', () => { updateActive({ sets: open.sets.slice(0, -1) }); go(); }), trouble);
+      button('Undo last set', () => { updateActive({ sets: open.sets.slice(0, -1) }); go(); }));
   }
 
   const unit = move.unit === 'seconds' ? 'Seconds' : 'Reps';
@@ -989,8 +975,8 @@ views.practice = ({ note } = {}) => {
   return fullScreen(move.name, { small, leave },
     note && h('p', { class: 'card' }, note),
     h('div', { class: 'target' },
-      h('div', null, h('div', { class: 'big' }, String(goal.value)), h('span', null, `${unit.toLowerCase()}${move.perSide ? ' each side' : ''}`)),
-      h('div', null, h('div', { class: 'big mid' }, `Set ${number}`), h('span', null, `of ${goal.sets}${goal.kg ? `, ${goal.kg} kg` : ''}`))),
+      h('div', null, h('div', { class: 'big' }, String(goal.value)), h('span', null, h('span', null, unit.toLowerCase()), move.perSide && h('span', null, 'each side'))),
+      h('div', null, h('div', { class: 'big mid' }, `Set ${number}`), h('span', null, h('span', null, `of ${goal.sets}`), goal.kg > 0 && h('span', null, `${goal.kg} kg`)))),
     timerBox,
     goal.kg === 0 && weightBox, // Done is always in reach, so a first weight has to be seen without scrolling
     showMove(move),
@@ -998,8 +984,8 @@ views.practice = ({ note } = {}) => {
     goal.kg > 0 && weightBox,
     h('div', { class: 'row' },
       button('Swap exercise', () => openSwap(move)),
-      button('Stop early', end({ stopped: 'early' }))),
-    h('div', { class: 'dock' }, error.node, confirm, done, trouble));
+      button('Stop early', stopEarly)),
+    h('div', { class: 'dock' }, error.node, confirm, done));
 };
 
 // ---------- after practice ----------
@@ -1380,7 +1366,7 @@ views.wins = () => {
 
 // ---------- start-up ----------
 for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, touch, { capture: true, passive: true });
-/** 15 idle minutes end the sitting. "I feel numb" still works until the moment the questions come back. */
+/** 15 idle minutes end the sitting. */
 function checkIdle() {
   if (!ui.screen || screenFresh()) return;
   ui.screen = null;

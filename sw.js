@@ -1,6 +1,6 @@
 // Offline copy of the app. Raise VERSION whenever any file changes, and APP_VERSION in app.js with it.
 const PREFIX = 'mansbattle-';
-const VERSION = `${PREFIX}11`;
+const VERSION = `${PREFIX}12`;
 const FILES = ['./', './styles.css', './app.js', './bodymap.js', './bodyart.js', './body.js', './engine.js', './store.js', './coach.js', './content.js',
   './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-512.png',
   './human/index.js', './human/bodies.js', './human/exercises.js', './human/motion.js', './human/skeleton.js', './human/shape.js', './human/stage.js'];

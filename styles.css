@@ -150,20 +150,22 @@ fieldset legend{padding:0;margin-bottom:8px;font-size:18.05px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .ends{display:flex;justify-content:space-between;font-size:14.25px;color:var(--dim);margin-top:4px}
 
-.target{display:flex;gap:24px;align-items:flex-end;flex-wrap:wrap}
-.target .big{font-size:83.6px;line-height:.9;color:var(--accent)}
-.target .big.mid{font-size:34.2px;line-height:1;color:var(--ink)}
-.target span{font-weight:600}
+.target{display:flex;gap:32px;justify-content:space-between;align-items:baseline;margin:8px 0}
+.target>div{display:flex;gap:10px;align-items:baseline}
+.target .big{font-size:64px;line-height:1;color:var(--accent)}
+.target .big.mid{font-size:30.4px;white-space:nowrap;color:var(--ink)}
+.target span{font-weight:600;line-height:1.25}
+.target span span{display:block;white-space:nowrap}
 .stepper{display:grid;grid-template-columns:56px minmax(0,1fr) 56px;gap:8px}
 .stepper input{text-align:center;font:700 26.6px/1 var(--head);min-height:56px;padding:4px}
 .stepper button{font-size:24.7px;padding:0}
 .clock{font:700 83.6px/1 var(--head);font-variant-numeric:tabular-nums;text-align:center;color:var(--accent)}
 .dock{position:sticky;bottom:0;z-index:4;background:var(--bg);display:grid;gap:8px;margin:0 calc(-1*var(--side)) -28px;padding:12px var(--side) calc(12px + var(--foot));border-top:1px solid var(--line)}
-.mover{aspect-ratio:4/3;width:min(100%,357px);margin:0 auto;background:var(--field);border-radius:18px;overflow:hidden}
-.target~.mover{width:min(100%,294px)}
-.human{display:block;width:100%}
+.mover{aspect-ratio:4/3;width:min(100%,375px);margin:0 auto;background:var(--field);border-radius:18px;overflow:hidden}
+.target~.mover{width:min(100%,309px)}
+.human{display:block;width:100%;height:100%}
 .how{padding-left:18px}.how li{padding-left:2px}.how li+li{margin-top:6px}.how ::marker{color:var(--accent)}
-html:has(.dock){scroll-padding-bottom:160px}
+html:has(.dock){scroll-padding-bottom:100px}
 .nums{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .nums .big{font-size:30.4px}
 .plain{list-style:none;padding:0;display:grid;gap:10px}.plain li{margin:0}
@@ -200,6 +202,6 @@ dialog{border:0;padding:0;margin:auto auto 0;width:100%;max-width:560px;max-heig
 dialog::backdrop{background:rgba(18,15,43,.65)}
 dialog .stack{padding:22px var(--side) calc(22px + var(--foot));gap:16px}
 dialog .stack .stack{padding:0}
-@media (max-width:359px){.top.split{gap:4px}.scale{grid-template-columns:repeat(4,1fr)}h1{font-size:25.65px}.target .big{font-size:72.2px}.split.item{flex-wrap:wrap}.tag span{padding:2px 6px}}
+@media (max-width:359px){.top.split{gap:4px}.scale{grid-template-columns:repeat(4,1fr)}h1{font-size:25.65px}.target{gap:16px}.target>div{gap:8px}.target .big{font-size:51.3px}.target .big.mid{font-size:24.7px}.split.item{flex-wrap:wrap}.tag span{padding:2px 6px}}
 @media (prefers-reduced-motion:no-preference){dialog[open]{animation:up .2s ease-out}@keyframes up{from{transform:translateY(40px)}}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
