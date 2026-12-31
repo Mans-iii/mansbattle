@@ -484,7 +484,7 @@ const COMMANDS = [
     { title: 'Gym', hint: 'Gym moves included', intent: { type: 'place', value: 'gym' } },
     { title: 'Anywhere', hint: 'All moves', intent: { type: 'place', value: 'any' } }] },
   { name: 'skip', hint: 'Leave out a move', options: (content, state) => Object.values(content.MOVES)
-    .filter(m => !lockedAreas(m, state).length && !state?.prefs?.avoid?.includes(m.id))
+    .filter(m => !state?.prefs?.avoid?.includes(m.id))
     .map(m => ({ title: m.name, intent: { type: 'avoid', moveId: m.id } })) },
   { name: 'reset', hint: 'Back to the normal plan', intent: { type: 'reset' } },
   { name: 'pain', hint: 'Something hurts or feels numb', closed: true, options: () => [
@@ -563,21 +563,16 @@ const hadTrouble = s => worstScore(s) > 2 || isFlareUp(s);
 const sessionDate = s => s.endedAt ?? s.startedAt;
 const recentSessions = (state, now) => (state?.sessions ?? []).filter(s => daysSince(sessionDate(s), now) <= 7);
 
-// The engine's rule, plus the weekly shoulder check.
-const recentTrouble = (state, now) => engineTrouble(state ?? {}, now)
-  || (state?.checks ?? []).some(c => Number(c?.pinch) > 2 && daysSince(c.date, now) <= 7);
-
-const lockedAreas = (move, state) => (move?.requires ?? []).filter(area => !state?.clearance?.[area]);
-const areaName = a => (a === 'shoulder' ? 'right shoulder' : a);
+const recentTrouble = (state, now) => engineTrouble(state ?? {}, now); // numbness or a warning sign
 
 // Every avoided recovery move needs a usable easier swap, or recovery would drop out of the day.
-function dropsRecovery(avoid, place, state, content) {
+function dropsRecovery(avoid, place, content) {
   const recover = content.PATHS.find(p => p.id === 'recover');
   return (recover?.milestones ?? []).some(({ moveId }) => {
     if (!avoid.includes(moveId)) return false;
     const swapId = content.MOVES[moveId]?.easier;
     const swap = has(content.MOVES, swapId) ? content.MOVES[swapId] : null;
-    return !swap || avoid.includes(swapId) || (place === 'home' && swap.place === 'gym') || lockedAreas(swap, state).length > 0;
+    return !swap || avoid.includes(swapId) || (place === 'home' && swap.place === 'gym');
   });
 }
 
@@ -602,19 +597,19 @@ function describeChanges(from, to, content) {
 }
 
 const REFUSALS = {
-  unlock: 'I cannot unlock moves from here. Tap the locked step in Paths and enter what a doctor or physio allowed.',
+  unlock: 'Nothing needs a clearance any more. In Paths, a step opens when you pass the one below it.',
   skipRecovery: 'Recovery stays in every day. I can make the rest shorter or lighter instead.',
   skipSafety: 'The safety questions stay before every practice.',
   weightJump: 'I cannot change weights. They go up one small step at a time from your logged sessions.',
-  harder: 'Not harder yet. There was pain above 2, numbness, a pinch or a worse morning in the last 7 days.',
-  stayLighter: 'I am keeping it lighter for now. There was pain above 2, numbness, a pinch or a worse morning in the last 7 days.',
-  harderNow: 'Not harder while you have symptoms.',
+  harder: 'Not harder yet. There was numbness or a warning sign in the last 7 days.',
+  stayLighter: 'I am keeping it lighter for now. There was numbness or a warning sign in the last 7 days.',
+  harderNow: 'Not harder while you feel numb.',
 };
 const EMERGENCY_REPLY = 'Stop. Do not train. Get emergency care now: call your local emergency number. Do not drive yourself.';
 const SAFETY_REPLY = {
   numb: 'Stop training for now. Have the numbness checked by a doctor or physio. If it spreads to both legs or your groin, or you have trouble peeing or controlling your bowels, get emergency care now.',
   unsure: 'I did not fully understand that, and it could be about a symptom, so I changed nothing. Before you train, check the danger-sign list: numbness or weakness in the legs or an arm, numbness around the groin, trouble peeing or controlling your bowels, chest pain, trouble breathing, or sudden severe pain. If any of these fits, do not train and get emergency care now. If you are not sure, ask a doctor or physio first.',
-  pain: 'Stop the move that hurts. Use an easier one, or leave it out today. If it is severe, getting worse or does not settle, see a doctor or physio.',
+  pain: 'You can do fewer reps, swap the exercise or leave it out. If it is severe, getting worse or does not settle, see a doctor or physio.',
 };
 const HELP_REPLY = 'I did not find a change to make. Try "only 20 minutes", "too hard", "focus on pull-ups", "no gym this week" or "go back to normal". Type / to see every command.';
 
@@ -640,7 +635,7 @@ export function propose(result, state, content, now) {
     }
     if (intent.type === 'intensity') {
       if (intent.value !== 'harder') next.intensity = intent.value;
-      else if (safety) refused.push(REFUSALS.harderNow);
+      else if (safety === 'numb') refused.push(REFUSALS.harderNow);
       else if (recentTrouble(state, now)) refused.push(REFUSALS.harder);
       else {
         // One step at a time: from lighter, go to normal first.
@@ -658,24 +653,19 @@ export function propose(result, state, content, now) {
       if (current.focus !== intent.pathId) notes.push('On some days it takes the place of another move.');
       const path = content.PATHS.find(p => p.id === intent.pathId);
       if (path?.rotate) {
-        const closed = ['shoulder', 'back'].filter(a => path.milestones.some(m => lockedAreas(content.MOVES[m.moveId], state).includes(a)));
-        if (closed.length) refused.push(`The weighted lifts stay locked until a doctor or physio clears your ${closed.map(areaName).join(' and ')}. Until then you only get the open ones.`);
         notes.push('Each strength day brings up to 3 lifts, the ones you trained longest ago first.');
         continue;
       }
-      const step = path?.milestones.find(m => !has(state?.passed, m.id));
-      const areas = step ? lockedAreas(content.MOVES[step.moveId], state) : [];
-      if (areas.length) refused.push(`The next step, ${step.name}, stays locked until a doctor or physio clears your ${areas.map(areaName).join(' and ')}.`);
       if (intent.pathId === 'footwork') notes.push('Footwork, hands and mobility all build toward MMA. There is no sparring here.');
       if (intent.pathId === 'press') notes.push('Weights still go up one small step at a time.');
     }
     if (intent.type === 'avoid' && !next.avoid.includes(intent.moveId)) {
-      if (dropsRecovery([intent.moveId, ...next.avoid], next.place, state, content) && !dropsRecovery(next.avoid, next.place, state, content)) {
+      if (dropsRecovery([intent.moveId, ...next.avoid], next.place, content) && !dropsRecovery(next.avoid, next.place, content)) {
         refused.push(`${content.MOVES[intent.moveId].name} is part of recovery and has no easier swap, so it stays. Leave it out on any day it hurts.`);
       } else next.avoid.push(intent.moveId);
     }
   }
-  if (safety) next.intensity = 'lighter';
+  if (safety === 'numb' || (safety && !intents.some(i => i.type === 'intensity'))) next.intensity = 'lighter';
   // Whatever asked for it (a reset or "normal"), lighter holds until the week is clear.
   else if (current.intensity === 'lighter' && next.intensity !== 'lighter' && recentTrouble(state, now)) {
     next.intensity = 'lighter';

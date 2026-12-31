@@ -2,16 +2,16 @@
  * MansBattle engine. Pure rules: no storage, no DOM, inputs are never mutated.
  *
  * Where the contract was open, the more careful reading was taken:
- * - milestoneStatus takes an optional 4th argument `content` ({MOVES}), because a path only
- *   holds move ids. Without it (or for an unknown move) both areas must be cleared to unlock.
+ * - Pain and pinches close nothing: the user picks fewer reps, another move, or goes on. Only numbness
+ *   (that day) and a warning sign (until a doctor has looked) close training.
  * - Unanswered or malformed red-flag answers (including []) mean 'stop'. A missing or
- *   out-of-range pain score means 'stop'.
- * - A clearance counts only with who, a valid date and what was allowed, all filled in.
+ *   out-of-range pain score counts as pain.
+ * - Old logs can hold `clearance`, `moveOk` and `blocks.painAt`. They are kept and no longer read.
  * - A session belongs to the local day it ENDED. A pass also needs different start days.
  *   Every clean session on the two latest clean days must reach the pass with a normal morning.
  * - Clean = ended, not stopped (for any reason), at least one set, no numb/pinch, and all
- *   scores before and after 0-2. Unfinished sessions earn nothing but their flare-ups count.
- * - stopped:'pain' or 'numb' also counts as a flare-up. "7 days" includes the 7th day.
+ *   scores before and after 0-4. Unfinished sessions earn nothing but their flare-ups count.
+ * - Two sessions with numbness within 7 days pause that move for a week. "7 days" includes the 7th day.
  * - Progress is judged against the unadjusted level and normal sets, so 'lighter' holds the level.
  *   A session cannot raise a level if a later one of that move was not clean or had a bad morning,
  *   or while the move is paused. The first clean loaded session sets the starting weight.
@@ -19,8 +19,7 @@
  * - Passes are decided in setMorning, not in finishSession.
  * - detrain returns { state, action:'none'|'repeat'|'lower', gapDays }. The caller saves
  *   `state`; calling it again for the same gap does not lower twice. Value and kg both drop 10%.
- * - A recovery milestone in a later phase is 'locked' if a clearance is missing, 'later' if only
- *   time is missing. today() lists every recovery step already open (newest 5) as one routine.
+ * - A recovery milestone in a later phase is 'later' until its week. today() lists every recovery step already open (newest 5) as one routine.
  * - prefs.focus puts that path right after recovery on strength and skill days. If the day lacks it,
  *   the day's last other path makes room. Easy days, and a focus with nothing to do, change nothing.
  * - A path with rotate:true has no order: every open step is 'current'. today() gives up to 3 of them,
@@ -29,7 +28,7 @@
  *   A step already done today stays in. A move that another path uses that day is not listed twice.
  * - target() and setMorning() take an optional last argument `now` (default: the current time),
  *   used only for the 7-day trouble window.
- * - A clearance made after a red flag is kept in blocks.redFlagCleared, so the red flag still counts
+ * - A doctor's check after a red flag is kept in blocks.redFlagCleared, so the red flag still counts
  *   as recent trouble for its 7 days. Sessions dated ahead of `now` count as recent too.
  */
 
@@ -60,25 +59,20 @@ function score(value) {
   const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
   return isNum(n) && n >= 0 && n <= 10 ? n : NaN;
 }
+/** From here up a session is saved as painful: it raises no target and no score. */
+export const PAINFUL = 5;
 const scoresOf = (s) => [s.before, s.after].flatMap((p) => AREAS.map((a) => score(p && p[a])));
 
 const isClean = (s) =>
-  !!s.endedAt && !s.stopped && !s.numb && !s.pinch && s.sets.length > 0 && scoresOf(s).every((n) => n <= 2);
+  !!s.endedAt && !s.stopped && !s.numb && !s.pinch && s.sets.length > 0 && scoresOf(s).every((n) => n < PAINFUL);
 const isNumbSession = (s) => !!s.numb || s.stopped === 'numb';
-const isPainSession = (s) => !!s.pinch || s.stopped === 'pain' || scoresOf(s).some((n) => n >= 5);
-const isFlare = (s) => isNumbSession(s) || isPainSession(s) || s.morning === 'worse';
+const isPainSession = (s) => !!s.pinch || s.stopped === 'pain' || scoresOf(s).some((n) => n >= PAINFUL);
 
 const moveSessions = (state, moveId) =>
   state.sessions.filter((s) => s.moveId === moveId && s.endedAt).sort(byTime);
 
 const setsReach = (sets, count, value, kg) =>
   sets.length >= count && sets.every((x) => x.value >= value && (x.kg || 0) >= kg);
-
-const isCleared = (state, area) => {
-  const c = state.clearance && state.clearance[area];
-  const filled = (v) => typeof v === 'string' && v.trim() !== '';
-  return !!c && filled(c.by) && filled(c.allowed) && filled(c.date) && !Number.isNaN(+toDate(c.date));
-};
 
 const stepOf = (move) => (move.unit === 'seconds' ? 5 : 1);
 function levelOf(state, move) {
@@ -121,27 +115,21 @@ export function redFlagResult(answersArray) {
   return ok ? 'ok' : 'stop';
 }
 
-export function isLocked(move, state) {
-  const needed = move && Array.isArray(move.requires) ? move.requires : AREAS;
-  return needed.filter((area) => !isCleared(state, area));
-}
-
+/** 'end' for numbness, 'choose' when the user picks how to go on, 'ok' otherwise. */
 export function painRule({ back, shoulder, numb, pinch }) {
   if (numb) return 'end';
-  const scores = [score(back), score(shoulder)];
-  if (pinch || !scores.every((n) => n < 5)) return 'stop'; // NaN also lands here
-  return scores.some((n) => n > 2) ? 'easier' : 'ok';
+  return pinch || ![score(back), score(shoulder)].every((n) => n <= 2) ? 'choose' : 'ok'; // NaN also asks
 }
 
 const FLARE_DAYS = 7;
 const flareDays = (state, moveId) =>
-  state.sessions.filter((s) => s.moveId === moveId && isFlare(s)).map(sessionDay);
+  state.sessions.filter((s) => s.moveId === moveId && isNumbSession(s)).map(sessionDay);
 const within = (later, earlier) => later - earlier >= 0 && later - earlier <= FLARE_DAYS;
 
 export function isPaused(state, moveId, now) {
   const today = dayNo(now);
   const days = flareDays(state, moveId);
-  // A recent flare-up that itself had another one in the week before it.
+  // Recent numbness that itself had another one in the week before it.
   return days.some((d, i) => within(today, d) && days.some((e, j) => j !== i && within(d, e)));
 }
 
@@ -149,19 +137,18 @@ export function isPaused(state, moveId, now) {
 const blocksOf = (state) => ({ redFlagAt: null, numbAt: null, painAt: null, ...(state.blocks || {}) });
 
 export function setBlock(state, kind, now) {
-  const key = { redflag: 'redFlagAt', numb: 'numbAt', pain: 'painAt' }[kind];
+  const key = { redflag: 'redFlagAt', numb: 'numbAt' }[kind];
   return key ? { ...state, blocks: { ...blocksOf(state), [key]: now.toISOString() } } : state;
 }
 
-/** 'redflag' until cleared; 'numb' and 'pain' to the end of that local day. The gravest one wins. */
+/** 'redflag' until a doctor has checked it, 'numb' to the end of that local day. The gravest one wins. */
 export function trainingBlock(state, now) {
-  const { redFlagAt, numbAt, painAt } = blocksOf(state);
+  const { redFlagAt, numbAt } = blocksOf(state);
   if (redFlagAt) return 'redflag';
   const today = dayNo(now);
-  const isToday = (at, test) => (at && dayNo(at) === today) ||
-    state.sessions.some((s) => test(s) && (sessionDay(s) === today || dayNo(s.startedAt) === today));
-  if (isToday(numbAt, isNumbSession)) return 'numb';
-  return isToday(painAt, isPainSession) ? 'pain' : null;
+  const isToday = (numbAt && dayNo(numbAt) === today) ||
+    state.sessions.some((s) => isNumbSession(s) && (sessionDay(s) === today || dayNo(s.startedAt) === today));
+  return isToday ? 'numb' : null;
 }
 
 export function clearRedFlag(state, details, now) {
@@ -179,29 +166,18 @@ export function clearRedFlag(state, details, now) {
 
 export function canTrain(move, state, now) {
   const reason = trainingBlock(state, now) ||
-    (!move || isLocked(move, state).length ? 'locked' : isPaused(state, move.id, now) ? 'paused' : null);
+    (!move ? 'unknown' : isPaused(state, move.id, now) ? 'paused' : null);
   return { ok: !reason, reason };
 }
 
-/** Any symptom on any move in the last 7 days. An unreadable date counts as recent. */
+/** Numbness or a warning sign in the last 7 days, on any move. An unreadable date counts as recent. */
 export function recentTrouble(state, now) {
   const today = dayNo(now);
   const recent = (day) => !(today - day > FLARE_DAYS);
-  const { redFlagAt, numbAt, painAt, redFlagCleared } = blocksOf(state);
-  if (redFlagAt || [numbAt, painAt].some((at) => at && recent(dayNo(at)))) return true;
+  const { redFlagAt, numbAt, redFlagCleared } = blocksOf(state);
+  if (redFlagAt || (numbAt && recent(dayNo(numbAt)))) return true;
   if (redFlagCleared && recent(dayNo(redFlagCleared.flaggedAt))) return true;
-  return (state.sessions || []).some((s) => (isFlare(s) || scoresOf(s).some((n) => n > 2)) && recent(sessionDay(s)));
-}
-
-/** True until the user has confirmed that this move is within what the clinician allowed. */
-export function needsAllowedCheck(move, state) {
-  if (!move.requires.length) return false;
-  const okAt = has(state.moveOk, move.id) ? dayNo(state.moveOk[move.id]) : NaN;
-  return !move.requires.every((a) => isCleared(state, a) && okAt >= dayNo(state.clearance[a].date));
-}
-
-export function confirmAllowed(move, state, now) {
-  return { ...state, moveOk: { ...state.moveOk, [move.id]: now.toISOString() } };
+  return (state.sessions || []).some((s) => isNumbSession(s) && recent(sessionDay(s)));
 }
 
 /** Is this weight a big step up from the last level? Used to catch typing mistakes. */
@@ -275,8 +251,8 @@ export function finishSession(state, session, content, now) {
   let message = 'Session saved. Tomorrow, tell the app how your morning felt.';
   if (done.numb || done.stopped === 'numb') {
     message = 'Session saved. You noted numbness, so stop for today. If it does not settle or it gets worse, get medical advice.';
-  } else if (isFlare(done)) {
-    message = 'Session saved. You noted pain or a pinch, so stop for today. This move will not go up.';
+  } else if (isPainSession(done)) {
+    message = 'Session saved. You noted a pinch or pain of 5 or more, so the target of this move stays where it is.';
   } else if (done.stopped === 'early') {
     message = 'Session saved. Stopping early counts just the same.';
   } else if (!isClean(done)) {
@@ -352,8 +328,6 @@ export function setMorning(state, sessionId, answer, content, now = new Date()) 
     next.levels = { ...state.levels, [move.id]: lowered(next, move) };
     return { state: next, passedMilestone: null };
   }
-  if (isLocked(move, state).length) return { state: next, passedMilestone: null };
-
   const milestone = findMilestone(content, session.milestoneId);
   const before = levelOf(next, move);
   const after = progressed(next, answered, move, milestone, now);
@@ -372,22 +346,16 @@ export function setMorning(state, sessionId, answer, content, now = new Date()) 
 
 // ---------- map and day plan ----------
 export function phase(state, now) {
-  if (!AREAS.every((a) => isCleared(state, a))) return 1;
   const weeks = Math.floor((dayNo(now) - dayNo(state.createdAt)) / 7);
   return weeks >= 8 ? 3 : weeks >= 4 ? 2 : 1;
 }
 
-export function milestoneStatus(path, state, now, content) {
+export function milestoneStatus(path, state, now) {
   const current = path.milestones.findIndex((m) => !has(state.passed, m.id));
   return path.milestones.map((m, i) => {
     if (has(state.passed, m.id)) return 'passed';
-    if (path.rotate) return isLocked(getMove(content, m.moveId), state).length ? 'locked' : 'current';
-    if (i !== current) return 'later';
-    if (isLocked(getMove(content, m.moveId), state).length) return 'locked';
-    if (m.phase > phase(state, now)) {
-      return AREAS.every((a) => isCleared(state, a)) ? 'later' : 'locked';
-    }
-    return 'current';
+    if (path.rotate) return 'current';
+    return i !== current || m.phase > phase(state, now) ? 'later' : 'current';
   });
 }
 
@@ -407,22 +375,21 @@ export function today(content, state, now) {
 
   const fits = (move) =>
     !prefs.avoid.includes(move.id) && !(prefs.place === 'home' && move.place === 'gym');
-  /** The move itself, or the nearest easier one that fits and is not locked, or null. */
+  /** The move itself, or the nearest easier one that fits, or null. */
   const pick = (move) => {
     const seen = new Set();
     for (let m = move; m && !seen.has(m.id); m = getMove(content, m.easier)) {
-      if (fits(m) && (m === move || !isLocked(m, state).length)) return m;
+      if (fits(m)) return m;
       seen.add(m.id);
     }
     return null;
   };
   const item = (path, milestone, move) => ({
     path, milestone, move,
-    locked: isLocked(move, state).length > 0,
     paused: isPaused(state, move.id, now),
   });
 
-  /** Up to 3 open steps of a rotate path, longest untrained first. Locked steps are never offered. */
+  /** Up to 3 steps of a rotate path, longest untrained first. */
   const rotation = (path, taken) => {
     const todayNo = dayNo(now);
     const earlier = state.sessions.filter((s) => s.endedAt && s.sets.length > 0 && sessionDay(s) < todayNo);
@@ -430,7 +397,7 @@ export function today(content, state, now) {
     const works = (s, muscle) => ((getMove(content, s.moveId) || {}).muscles || []).includes(muscle);
     const open = path.milestones
       .map((milestone) => ({ milestone, move: getMove(content, milestone.moveId) }))
-      .filter(({ move }) => move && !isLocked(move, state).length)
+      .filter(({ move }) => move)
       .map(({ milestone, move }) => ({
         milestone, move,
         done: last((s) => s.milestoneId === milestone.id),
@@ -451,18 +418,18 @@ export function today(content, state, now) {
   };
 
   const plan = (path) => {
-    const status = milestoneStatus(path, state, now, content);
+    const status = milestoneStatus(path, state, now);
     const firstOpen = status.findIndex((s) => s !== 'passed');
     const milestone = path.milestones[firstOpen === -1 ? path.milestones.length - 1 : firstOpen];
     const move = getMove(content, milestone.moveId);
     const chosen = move && pick(move);
     return chosen ? [item(path, milestone, chosen)] : [];
   };
-  /** The whole recovery routine: every step whose phase is open and area is cleared, in path order, newest 5. */
+  /** The whole recovery routine: every step whose phase is open, in path order, newest 5. */
   const routine = (path) => {
     const openPhase = phase(state, now);
     const moveAt = (m) => getMove(content, m.moveId);
-    const open = path.milestones.filter((m) => moveAt(m) && !isLocked(moveAt(m), state).length && !(m.phase > openPhase));
+    const open = path.milestones.filter((m) => moveAt(m) && !(m.phase > openPhase));
     const seen = new Set();
     const items = [];
     for (const m of open.slice(-5)) {

@@ -3,7 +3,7 @@
  *
  * Where the contract was open, the more careful reading was taken:
  * - A usable session has ended (not in the future), has sets, no numb or pinch, was not stopped for
- *   pain or numbness, has all four pain scores at 0-2, and no worse morning. Stopping early still
+ *   pain or numbness, has all four pain scores at 0-4, and no worse morning. Stopping early still
  *   counts. engine.wins uses the same rule for best sets; a test compares the two.
  * - Two sessions of an unloaded move are compared over the sets both have, so a skipped set is no gain.
  * - "Last 90 days" is counted in LOCAL days and includes the 90th.
@@ -15,7 +15,7 @@
  * - byMove holds a muscle's progress per move (0 after one session). groupChange compares only the moves
  *   in both maps, so starting a new move never looks like a loss.
  */
-import { AREAS, dayNo, has, isLocked, isNum, toDate } from './engine.js';
+import { AREAS, PAINFUL, dayNo, has, isNum, toDate } from './engine.js';
 
 const SCORE_DAYS = 90;
 
@@ -87,7 +87,7 @@ function isUsable(s, today) {
   if (!s.endedAt || !(dayNo(s.endedAt) <= today)) return false;
   if (s.numb || s.pinch || s.stopped === 'pain' || s.stopped === 'numb') return false;
   if (s.morning === 'worse') return false;
-  if (![s.before, s.after].every((p) => p && AREAS.every((a) => isNum(p[a]) && p[a] >= 0 && p[a] <= 2))) return false;
+  if (![s.before, s.after].every((p) => p && AREAS.every((a) => isNum(p[a]) && p[a] >= 0 && p[a] < PAINFUL))) return false;
   return Array.isArray(s.sets) && s.sets.some((x) => x.value > 0);
 }
 const bestSet = (s) => Math.max(0, ...s.sets.map((x) => e1rm(x.kg, x.value)));
@@ -140,7 +140,6 @@ export function bodyMap(state, content, now) {
       mode: score !== null ? 'score' : mine.length ? 'progress' : 'none',
       score,
       progress: !mine.length ? null : moved.length ? round1(mean(moved)) : 0,
-      locked: bench ? isLocked(bench, state) : [],
       lift: has(STANDARDS, id) ? STANDARDS[id].lift : null,
       best: best > 0 ? round1(best) : null,
       marks: m && m.map(round1),

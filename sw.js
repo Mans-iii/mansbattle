@@ -1,13 +1,13 @@
-// Offline copy of the app. Raise VERSION whenever any file changes.
+// Offline copy of the app. Raise VERSION whenever any file changes, and APP_VERSION in app.js with it.
 const PREFIX = 'mansbattle-';
-const VERSION = `${PREFIX}10`;
+const VERSION = `${PREFIX}11`;
 const FILES = ['./', './styles.css', './app.js', './bodymap.js', './bodyart.js', './body.js', './engine.js', './store.js', './coach.js', './content.js',
   './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-512.png',
   './human/index.js', './human/bodies.js', './human/exercises.js', './human/motion.js', './human/skeleton.js', './human/shape.js', './human/stage.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(VERSION).then((cache) =>
-    cache.addAll(FILES.map((url) => new Request(url, { cache: 'reload' })))));
+    cache.addAll(FILES.map((url) => new Request(url, { cache: 'reload' })))).then(() => self.skipWaiting())); // all files are in: no need to wait until every window is closed
 });
 
 self.addEventListener('activate', (event) => {

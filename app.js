@@ -5,10 +5,12 @@
  * `state` is the saved training data. `ui` is small screen memory in its own key:
  *   screen   {at, before, clean, pending} the red-flag and pain screen of this sitting. `at` is the last
  *            touch. Gone after leaving practice or 15 idle minutes, so old scores are never used again.
- *            clean: all scores 0-2. pending: scored 3-4 and has not picked the easier move yet.
+ *            clean: go on with the planned moves; false swaps in easier ones. pending: scored 3 or more and has
+ *            not picked how to go on yet. fewer: does fewer reps. chosen: picked already, so it is not asked again.
  *   queue    moves still to come in this sitting
  *   sitting  ids of the sessions of this sitting, for the "What you trained" screen
- *   easeOut  id of an open session that may not go on after a 3-4 score; eased: id of one that is the easier move
+ *   eased    id of an open session that is already the easier move
+ *   fewer    {id, value} the lower target the user picked for one open session
  *   noNumb   [{date, pinch}] weekly checks without numbness: they have no onset time to store as a check
  * Every way into practice goes through go(), and go() asks engine.canTrain.
  */
@@ -20,7 +22,6 @@ import { bodyMap, workoutGain } from './body.js';
 import { render as renderMap } from './bodymap.js';
 
 const content = { MOVES, PATHS, WEEK };
-const AREAS = { back: 'back', shoulder: 'right shoulder' };
 const UI_KEY = 'mansbattle.ui';
 const SUGGEST_KEY = 'mansbattle.suggest';
 const MINUTE = 6e4;
@@ -108,8 +109,6 @@ const LINE = { fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'strok
 const FINE = { ...LINE, 'stroke-width': 1.6 };
 const TINT = { ...FINE, class: 'tint' };
 const ICONS = {
-  lock: () => [h('rect', { x: 6, y: 11, width: 12, height: 9, rx: 1.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 2 }),
-    h('path', { d: 'M9 11V8a3 3 0 0 1 6 0v3', fill: 'none', stroke: 'currentColor', 'stroke-width': 2 })],
   play: () => [h('path', { d: 'M8 5l12 7-12 7z', fill: 'currentColor' })],
   check: () => [h('path', { d: 'M5 12l5 5 9-10', fill: 'none', stroke: 'currentColor', 'stroke-width': 3 })],
   later: () => [h('circle', { cx: 12, cy: 12, r: 4, fill: 'currentColor' })],
@@ -126,12 +125,12 @@ const icon = (name, size = 26) => h('svg', { viewBox: '0 0 24 24', width: size, 
 
 const iconButton = (name, label, onclick) => h('button', { type: 'button', class: 'round', 'aria-label': label, onclick }, icon(name));
 
-function openSheet(title, build) {
+function openSheet(title, build, closeText = 'Close') {
   const id = uid();
   const box = h('div', { class: 'stack' });
   const dialog = h('dialog', { 'aria-labelledby': id }, box);
   const close = () => dialog.close();
-  box.append(h('h2', { id, tabindex: '-1' }, title), ...build(close).filter(Boolean), button('Close', close));
+  box.append(h('h2', { id, tabindex: '-1' }, title), ...build(close).filter(Boolean), button(closeText, close));
   dialog.addEventListener('close', () => dialog.remove());
   dialog.addEventListener('click', (event) => { if (event.target === dialog) close(); });
   document.body.append(dialog);
@@ -151,15 +150,12 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const list = (items) => items.join(' and ');
 const amount = (move, value, kg) =>
   `${plural(value, move.unit === 'seconds' ? 'second' : 'rep')}${move.perSide ? ' each side' : ''}${kg ? ` with ${kg} kg` : ''}`;
-const areaNames = (areas) => list(areas.map((a) => AREAS[a]));
 const pathOf = (id) => PATHS.find((p) => p.id === id);
-/** What the clinician allowed, for each area this move needs. */
-const allowedCards = (move) => move.requires.filter((a) => state.clearance[a]).map((a) =>
-  h('p', { class: 'card' }, `Allowed for your ${AREAS[a]} by ${state.clearance[a].by}: ${state.clearance[a].allowed}`));
-/** The figure doing the move, then its how-to as points. The box holds its place until the figure is there, and goes if it cannot be drawn. */
+/** The figure doing the move, then its how-to as points. The box holds its place until the figure is there, and says so if it cannot be drawn. */
 function showMove(move) {
   const box = h('div', { class: 'mover' });
-  import('./human/index.js').then(({ figure }) => { if (box.isConnected) box.append(figure(move)); }).catch(() => box.remove());
+  const failed = () => box.replaceWith(h('p', { class: 'dim' }, 'The moving figure could not be shown. Close the app fully and open it again.'));
+  import('./human/index.js').then(({ figure }) => { if (box.isConnected) box.append(figure(move, failed)); }).catch(failed);
   return [box, h('ul', { class: 'how' }, move.how.split(/(?<=[.!?])\s+/).map((text) => h('li', null, text)))];
 }
 const milestoneOf = (id) => PATHS.flatMap((p) => p.milestones).find((m) => m.id === id);
@@ -169,6 +165,7 @@ const webLink = (text, url) => h('a', { href: url, target: '_blank', rel: 'noope
 // ---------- saved data ----------
 /** Shown inside another page: storage may be missing, or cleared when that page closes. */
 const isPreview = window.self !== window.top;
+const APP_VERSION = 11; // the same number as in sw.js
 const loaded = store.load(now());
 let state = loaded.state;
 let storageOk = loaded.ok;
@@ -181,7 +178,7 @@ function writeKey(key, value) {
 }
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const savedUi = readKey(UI_KEY);
-const ui = { noteSeen: false, pathId: null, screen: null, queue: [], sitting: [], easeOut: null, eased: null, noNumb: [], restSkipped: null, ...(isRecord(savedUi) ? savedUi : {}) };
+const ui = { noteSeen: false, pathId: null, screen: null, queue: [], sitting: [], eased: null, fewer: null, noNumb: [], restSkipped: null, ...(isRecord(savedUi) ? savedUi : {}) };
 if (!isRecord(ui.screen) || !isRecord(ui.screen.before)) ui.screen = null;
 ui.queue = (Array.isArray(ui.queue) ? ui.queue : []).filter((i) => i && MOVES[i.moveId] && milestoneOf(i.milestoneId) && pathOf(i.pathId));
 ui.sitting = (Array.isArray(ui.sitting) ? ui.sitting : []).filter((id) => typeof id === 'string');
@@ -247,7 +244,7 @@ const ease = (item) => {
   const move = easierOf(MOVES[item.moveId]);
   return move && { ...item, moveId: move.id, eased: true };
 };
-/** Drops what may not be trained now, swaps in easier moves after a 3-4 score, and returns the next item. */
+/** Drops what may not be trained now, swaps in easier moves if the user picked that, and returns the next item. */
 function nextItem() {
   const seen = new Set();
   ui.queue = ui.queue.map((i) => (ui.screen && !ui.screen.clean ? ease(i) : i))
@@ -316,7 +313,7 @@ const mapButton = (kind = '') => button('Back to map', () => show('body'), kind)
 // ---------- first run ----------
 views.welcome = () => fullScreen('Before you start', {},
   h('p', null, 'This logs training. It does not diagnose. Get any pain or numbness checked before heavier work.'),
-  h('p', null, 'Heavier steps stay locked until you enter what a doctor or physio allowed.'),
+  h('p', null, 'If something pinches or hurts, you choose: fewer reps, another exercise, or stop.'),
   isPreview ? previewCard() : h('p', { class: 'dim' }, 'Your log stays on this phone. Save a backup in Wins, under Settings, now and then.'),
   button('Got it', () => {
     ui.noteSeen = true;
@@ -339,13 +336,11 @@ function redFlagBanner() {
   return blocked() === 'redflag' && h('section', { class: 'banner', 'aria-labelledby': 'banner' }, h('h2', { id: 'banner' }, 'Do not train'),
     h('p', null, redFlagText()), button('A doctor has checked this', openDoctorForm));
 }
-/** Numbness, or pain of 5 or more and pinching, close training for the rest of the day. */
+/** Numbness closes training for the rest of the day. */
 function closedCard() {
-  const kind = blocked();
-  if (kind !== 'numb' && kind !== 'pain') return null;
+  if (blocked() !== 'numb') return null;
   return h('section', { class: 'card caution', 'aria-labelledby': 'closed' }, h('h2', { id: 'closed' }, 'Training is closed until tomorrow'),
-    kind === 'numb' ? [h('p', null, 'You noted numbness today.'), h('p', null, h('strong', null, NUMB_WARNING))]
-      : [h('p', null, 'You noted a pinch, or pain of 5 or more, today.'), h('p', null, h('strong', null, PAIN_ADVICE))],
+    h('p', null, 'You noted numbness today.'), h('p', null, h('strong', null, NUMB_WARNING)),
     button('Check the warning signs', () => show('redFlags', { back: 'body' }), 'warn'));
 }
 function openDoctorForm() {
@@ -369,7 +364,7 @@ function openDoctorForm() {
       close();
       return show('body');
     };
-    return [h('p', null, 'Training stays closed until a doctor has looked at the warning sign you reported. This does not unlock any step.'),
+    return [h('p', null, 'Training stays closed until a doctor has looked at the warning sign you reported.'),
       h('form', { class: 'stack', novalidate: true, onsubmit: submit }, by.node, date.node,
         h('div', { class: 'tick' }, tick, h('label', { for: tickId }, 'A doctor told me I can train again')),
         error.node, button('Save and open training', submit, 'main'))];
@@ -386,13 +381,11 @@ function unfinishedCard() {
 }
 const CLOSED = {
   redflag: 'You reported a warning sign, so this move is closed.', numb: 'You noted numbness today, so this move is closed.',
-  pain: 'You noted a pinch, or pain of 5 or more, today, so this move is closed until tomorrow.',
-  locked: 'This move is locked again, so it cannot go on.', paused: 'This move is paused after two flare-ups, so it cannot go on.',
+  paused: 'This move is paused after numbness twice in a week, so it cannot go on.',
 };
 const CLOSED_WHY = {
   redflag: 'Training is closed until a doctor has checked the warning sign you reported.',
   numb: 'Training is closed until tomorrow, because you noted numbness.',
-  pain: 'Training is closed until tomorrow, because you noted a pinch or pain of 5 or more.',
 };
 const closedReason = (open) => CLOSED[engine.canTrain(MOVES[open.moveId], state, now()).reason] || '';
 function unfinishedActions(open, isToday) {
@@ -400,8 +393,8 @@ function unfinishedActions(open, isToday) {
   const closed = !logged && !canUse(MOVES[open.moveId]);
   const finishIt = (stopped) => () => { if (stopped) updateActive({ stopped }); show('after'); };
   const remove = (text) => button(text, () => { dropActive(); show('body'); });
-  // Numbness or a pinch is part of the record, so that session can only be finished.
-  if (closed) return [button('Finish as stopped', finishIt('early'), 'dark'), !(open.numb || open.pinch) && remove('Remove')];
+  // Numbness is part of the record, so that session can only be finished.
+  if (closed) return [button('Finish as stopped', finishIt('early'), 'dark'), !open.numb && remove('Remove')];
   return [
     isToday && !logged && button('Continue', go, 'dark'),
     isUntouched(open) ? remove('Remove it') : button('Finish it', finishIt(logged ? null : 'early')),
@@ -485,9 +478,9 @@ function todayCard() {
       row('Recovery routine', recovery.map((i) => i.move.name).join(', '),
         routineDone ? doneMark() : closed || open.length ? null : h('span', { class: 'done' }, 'Paused')),
       training.map((i) => {
-        const locked = i.locked ? 'Locked' : i.paused ? 'Paused' : '';
+        const off = i.paused ? 'Paused' : '';
         return row(i.move.name, i.path.name, doneToday(i.milestone.id) ? doneMark() : closed ? null
-          : locked ? button(locked, () => stepSheet(i.path, i.milestone), '', { 'aria-label': `${locked}: ${i.move.name}. Why?` })
+          : off ? button(off, () => stepSheet(i.path, i.milestone), '', { 'aria-label': `${off}: ${i.move.name}. Why?` })
             : button('Start', () => start([asQueueItem(i)]), '', { 'aria-label': `Start ${i.move.name}` }));
       }))]);
   return h('section', { class: 'card', 'aria-label': 'Today' },
@@ -499,19 +492,16 @@ function todayCard() {
 
 // ---------- the body map ----------
 let openGroup = null; // the part that is zoomed in, while the app stays open
-const currentMap = () => {
-  const map = bodyMap(state, content, now());
-  // The figure speaks in the user's words, so areas become names here.
-  const muscles = Object.fromEntries(Object.entries(map.muscles).map(([id, m]) => [id, { ...m, locked: m.locked.map((area) => AREAS[area]) }]));
-  return { ...map, muscles };
-};
-/** Moves for one muscle that could be started now: unloaded first steps on day one, more after a clearance. */
+const currentMap = () => bodyMap(state, content, now());
+/** Every move of an open or passed step. */
+const reachable = () => [...new Set(PATHS.flatMap((path) => {
+  const states = stepStates(path);
+  return path.milestones.filter((_, i) => states[i] === 'current' || states[i] === 'passed').map((m) => MOVES[m.moveId]);
+}))].filter(canUse);
+/** Moves for one muscle that could be started now. */
 function openMoves() {
-  const reachable = [...new Set(PATHS.flatMap((path) => {
-    const states = stepStates(path);
-    return path.milestones.filter((_, i) => states[i] === 'current' || states[i] === 'passed').map((m) => MOVES[m.moveId]);
-  }))].filter(canUse);
-  return (muscle) => reachable.filter((m) => m.muscles.includes(muscle))
+  const moves = reachable();
+  return (muscle) => moves.filter((m) => m.muscles.includes(muscle))
     .sort((a, b) => a.muscles.indexOf(muscle) - b.muscles.indexOf(muscle)).map((m) => m.name.toLowerCase());
 }
 function mapNote(map, today) {
@@ -543,8 +533,6 @@ function saveWeight(input, error) {
   commit({ ...state, body: [...others, { date: now().toISOString(), kg: value }] });
   return true;
 }
-/** Body weight only matters once a scored lift is open or logged. */
-const canScore = () => Object.values(state.clearance).some(Boolean) || state.sessions.some((s) => MOVES[s.moveId]?.std);
 function mapSection() {
   const map = currentMap();
   const { recovery, training } = plan();
@@ -553,7 +541,7 @@ function mapSection() {
   const today = new Set(blocked() || !isNew ? [] : [...recovery, ...training].filter((i) => canUse(i.move)).flatMap((i) => i.move.muscles));
   const box = h('div');
   renderMap(box, { map, today, works: openMoves(), open: openGroup, onOpen: (group) => { openGroup = group; } });
-  return h('section', { class: 'map', 'aria-label': 'Body map' }, box, mapNote(map, today), map.bodyKg === null && canScore() && weightPrompt());
+  return h('section', { class: 'map', 'aria-label': 'Body map' }, box, mapNote(map, today), map.bodyKg === null && weightPrompt());
 }
 function openScoreInfo() {
   openSheet('How the numbers work', () => [
@@ -599,18 +587,11 @@ function flashCard() {
   return h('div', { class: 'card outline' }, h('strong', null, text));
 }
 
-/** Areas a step still needs cleared, including the rule that later recovery phases need both. */
-function neededAreas(milestone) {
-  const missing = engine.isLocked(MOVES[milestone.moveId], state);
-  if (milestone.phase > 1) return Object.keys(AREAS).filter((a) => missing.includes(a) || engine.isLocked({ requires: [a] }, state).length);
-  return missing;
-}
 function stepStates(path) {
   const phase = engine.phase(state, now());
-  return engine.milestoneStatus(path, state, now(), content).map((status, i) => {
+  return engine.milestoneStatus(path, state, now()).map((status, i) => {
     const m = path.milestones[i];
     if (status === 'passed') return status;
-    if (neededAreas(m).length) return 'locked';
     // Every open recovery step is part of the routine, not only the first.
     if (path.id === 'recover' && !(m.phase > phase)) return 'current';
     return status;
@@ -619,7 +600,6 @@ function stepStates(path) {
 const STEP = {
   passed: { icon: 'check', text: (m) => `Passed ${dateText(state.passed[m.id])}` },
   current: { icon: 'play', text: (m) => (blocked() ? 'Closed for now' : passText(m)) },
-  locked: { icon: 'lock', text: () => 'Locked' },
   later: { icon: 'later', text: (m) => (m.phase > engine.phase(state, now()) ? `Week ${m.phase === 2 ? 5 : 9}` : 'Next') },
 };
 const passText = (m) => `${MOVES[m.moveId].sets} sets of ${amount(MOVES[m.moveId], m.pass.value, m.pass.kg)}`;
@@ -640,7 +620,6 @@ function pathSection(path) {
   const milestone = path.milestones[at === -1 ? states.length - 1 : at];
   if (blocked()) action = null;
   else if (path.id === 'recover') action = openRoutine().length ? recoveryButton() : null;
-  else if (states[at] === 'locked') action = button(`Unlock ${milestone.name}`, () => stepSheet(path, milestone), 'main');
   else {
     const move = MOVES[milestone.moveId];
     action = button(`Practise ${move.name.toLowerCase()}`, () => (canUse(move)
@@ -674,53 +653,14 @@ function stepSheet(path, milestone) {
   openSheet(milestone.name, (close) => {
     const intro = [h('p', null, milestone.detail), h('p', { class: 'dim' }, `To pass: ${passText(milestone)}, on two different days, with a normal morning after each.`)];
     const practise = (m, text, kind) => button(text, () => { close(); start([item(m)]); }, kind);
-    const allowed = allowedCards(move);
     const closed = blocked();
-    if (closed) return [...intro, ...allowed, h('p', null, h('strong', null, CLOSED_WHY[closed]))];
-    if (status === 'locked') {
-      const areas = neededAreas(milestone);
-      return [...intro,
-        h('p', null, h('strong', null, `This step needs a doctor or physio to clear your ${areaNames(areas)} first.`), ' The app cannot decide this for you.'),
-        ...areas.map((area) => clearanceForm(area, () => {
-          close();
-          stepSheet(path, milestone);
-          announce(`Saved what was allowed for your ${AREAS[area]}.`);
-        })),
-        path.id !== 'recover' && easier && practise(easier, `Practise ${easier.name.toLowerCase()} for now`)];
-    }
-    if (status === 'later') return [...intro, ...allowed, h('p', null, milestone.phase > engine.phase(state, now())
+    if (closed) return [...intro, h('p', null, h('strong', null, CLOSED_WHY[closed]))];
+    if (status === 'later') return [...intro, h('p', null, milestone.phase > engine.phase(state, now())
       ? `This opens in week ${milestone.phase === 2 ? 5 : 9} of recovery.` : 'Pass the steps below it first.')];
-    if (paused) return [...intro, h('p', null, h('strong', null, 'Paused for a week.'), ' This move flared up twice in 7 days. If it keeps happening, see a doctor or physio.'),
+    if (paused) return [...intro, h('p', null, h('strong', null, 'Paused for a week.'), ' You felt numb twice in 7 days with this move. If it keeps happening, see a doctor or physio.'),
       easier && practise(easier, `Practise ${easier.name.toLowerCase()} instead`, 'main')];
-    return [...intro, ...showMove(move), ...allowed, practise(move, status === 'passed' ? 'Practise again' : `Practise ${move.name.toLowerCase()}`, 'main')];
+    return [...intro, ...showMove(move), practise(move, status === 'passed' ? 'Practise again' : `Practise ${move.name.toLowerCase()}`, 'main')];
   });
-}
-
-/** New words from a clinician need a new "within what they allowed" for every move of that area. */
-function setClearance(area, value) {
-  const moveOk = Object.fromEntries(Object.entries(state.moveOk).filter(([id]) => !MOVES[id]?.requires.includes(area)));
-  commit({ ...state, moveOk, clearance: { ...state.clearance, [area]: value } });
-}
-function clearanceForm(area, onSaved) {
-  const by = field('Who cleared you?', { maxlength: 120 }, 'Name and role, such as a physio');
-  const date = field('Date', { type: 'date', max: localDay(now()) });
-  const allowed = field('What was allowed?', { rows: 2, maxlength: 600 }, 'Moves, weights or limits they gave you');
-  const tickId = uid();
-  const tick = h('input', { type: 'checkbox', id: tickId });
-  const error = errorLine();
-  const submit = (event) => {
-    event.preventDefault();
-    if (!by.input.value.trim()) return error.show('Enter who cleared you.', by.input);
-    if (!/^\d{4}-\d\d-\d\d$/.test(date.input.value) || date.input.value > localDay(now())) return error.show('Enter the date, today or earlier.', date.input);
-    if (!allowed.input.value.trim()) return error.show('Enter what was allowed.', allowed.input);
-    if (!tick.checked) return error.show('Tick the box to confirm a clinician told you this.', tick);
-    setClearance(area, { by: by.input.value.trim(), date: date.input.value, allowed: allowed.input.value.trim() });
-    return onSaved();
-  };
-  return h('form', { class: 'card', novalidate: true, onsubmit: submit, 'aria-label': `Clearance for ${AREAS[area]}` },
-    h('h3', null, `Clearance: ${AREAS[area]}`), by.node, date.node, allowed.node,
-    h('div', { class: 'tick' }, tick, h('label', { for: tickId }, 'A clinician told me this')),
-    error.node, button('Save clearance', submit, 'dark'));
 }
 
 // ---------- before practice ----------
@@ -746,16 +686,11 @@ function go() {
   if (open && isLogged(open)) { show('after'); return; }
   if (blocked() || (open && !canUse(MOVES[open.moveId]))) { show('body'); return; }
   if (!screenFresh()) { show('redFlags'); return; }
-  if (ui.screen.pending || (open && open.id === ui.easeOut)) { show('easier'); return; }
-  if (open) {
-    if (engine.needsAllowedCheck(MOVES[open.moveId], state)) show('allowed', { move: MOVES[open.moveId], skip: () => show('body') });
-    else show('practice');
-    return;
-  }
+  if (ui.screen.pending) { show('choose'); return; }
+  if (open) { show('practice'); return; }
   const item = nextItem();
   if (!item) { show('body'); return; }
   const move = MOVES[item.moveId];
-  if (engine.needsAllowedCheck(move, state)) { show('allowed', { move, skip: () => { ui.queue.shift(); saveUi(); go(); } }); return; }
   ui.queue.shift();
   const gap = engine.detrain(state, move.id, now());
   const session = {
@@ -795,15 +730,7 @@ views.emergency = () => {
     h('p', null, 'Training stays closed until a doctor has checked this.'), mapButton());
 };
 
-/** Once per move and clearance: the clinician's words next to the move, for the user to compare. */
-views.allowed = ({ move, skip }) => fullScreen('Is this allowed?', { small: move.name, leave: button('Leave, keep for later', () => show('body'), 'link') },
-  allowedCards(move), h('h2', null, move.name), showMove(move),
-  button('This move is within what they allowed', () => { commit(engine.confirmAllowed(move, state, now())); go(); }, 'main'),
-  button('No, or not sure: skip it', skip),
-  h('p', { class: 'dim' }, 'If you are not sure, ask the person who cleared you.'));
-
 const IDLE_NOTE = 'More than 15 minutes went by, so the questions start again.';
-const isHigh = (scores) => engine.painRule({ ...scores, numb: false, pinch: false }) === 'stop';
 function painForm({ submitText, askNumb = true, onSubmit }) {
   const back = scale('Back pain, 0 to 10');
   const shoulder = scale('Right shoulder pain, 0 to 10');
@@ -822,56 +749,78 @@ views.pain = () => fullScreen('How is it right now?', { leave: button('Cancel', 
     onSubmit(before, numb) {
       const flagsOld = +now() - flagsAt > SITTING_MS;
       const rule = engine.painRule({ ...before, numb, pinch: false });
-      if (rule === 'ok' || rule === 'easier') {
+      if (rule !== 'end') {
         if (flagsOld) { show('redFlags', { note: IDLE_NOTE }); return; }
-        const open = active();
-        ui.screen = { at: +now(), before, clean: rule === 'ok', pending: rule === 'easier' };
-        if (open && rule === 'easier' && open.id !== ui.eased) ui.easeOut = open.id;
+        ui.screen = { at: +now(), before, clean: true, pending: rule === 'choose' };
         saveUi();
         go();
         return;
       }
-      if (isHigh(before)) block('pain');
-      if (numb) block('numb');
-      const open = active();
-      if (open) { // came back to an open session, but it hurts now
-        updateActive({ numb: open.numb || numb, stopped: numb ? 'numb' : 'pain' });
+      block('numb');
+      if (active()) { // came back to an open session, but it is numb now
+        updateActive({ numb: true, stopped: 'numb' });
         finish(before, false);
         return;
       }
       endSitting();
-      show('notToday', { numb });
+      show('notToday');
     },
   }));
 
-views.notToday = ({ numb }) => {
-  announce(numb ? 'You are numb or tingling. Do not train today.' : 'Pain is 5 or more. Do not train today.', true);
+views.notToday = () => {
+  announce('You are numb or tingling. Do not train today.', true);
   return fullScreen('Not today', { red: true },
-    h('h2', null, numb ? 'Numb or tingling: do not train.' : 'Pain of 5 or more: do not train.'),
-    numb && h('p', null, h('strong', null, NUMB_WARNING)),
-    h('p', null, numb ? 'Have the numbness checked by a doctor or physio.' : 'If it is severe, getting worse or does not settle, see a doctor or physio.'),
+    h('h2', null, 'Numb or tingling: do not train.'),
+    h('p', null, h('strong', null, NUMB_WARNING)),
+    h('p', null, 'Have the numbness checked by a doctor or physio.'),
     h('p', null, 'Training is closed until tomorrow. Rest counts. Nothing is lost.'), mapButton('dark'));
 };
 
-views.easier = () => {
+const fewerOf = (value) => Math.max(1, Math.round(value * 0.6));
+/** Pain of 3 or more: the user picks how to go on. Nothing is closed. */
+views.choose = () => {
   const open = active();
   const goesOn = open && open.id === ui.eased; // already the easier move
   const current = open && !goesOn ? [{ pathId: open.pathId, milestoneId: open.milestoneId, moveId: open.moveId }] : [];
   const seen = new Set(goesOn ? [open.moveId] : []);
   const queue = [...current, ...ui.queue].map(ease).filter((i) => i && !seen.has(i.moveId) && seen.add(i.moveId));
-  const names = [goesOn && open.moveId, ...queue.map((i) => i.moveId)].filter(Boolean).map((id) => MOVES[id].name.toLowerCase());
-  return fullScreen('Take it easier today', {},
-    h('p', null, 'You scored 3 or 4. Do an easier move, or skip today. Both are fine.'),
-    names.length ? button(names.length > 1 ? `Do ${names.length} easier moves` : `Do ${names[0]}`, () => {
+  const names = queue.map((i) => MOVES[i.moveId].name.toLowerCase());
+  const pick = (choice) => { ui.screen = { ...ui.screen, pending: false, chosen: true, ...choice }; saveUi(); go(); };
+  return fullScreen('How do you want to train?', {},
+    h('p', null, `You noted pain: back ${ui.screen.before.back}, right shoulder ${ui.screen.before.shoulder}. Pick what fits today.`),
+    button('Do fewer reps', () => pick({ fewer: true }), 'main'),
+    names.length > 0 && button(names.length > 1 ? 'Do easier exercises' : `Do ${names[0]}`, () => {
       if (open && !goesOn) { if (isUntouched(open)) dropActive(); else closeForSwap({ ...ui.screen.before }); }
       ui.queue = queue;
-      ui.screen.pending = false;
-      saveUi();
-      go();
-    }, 'main') : h('p', null, 'There is no easier version open, so rest is the pick today.'),
-    names.length > 1 && h('p', { class: 'dim' }, `${names.join(', ')}.`),
-    button('Skip today', () => { endSitting(); show('body'); }));
+      pick({ clean: false });
+    }, 'dark'),
+    names.length > 1 && h('p', { class: 'dim' }, `Easier: ${names.join(', ')}.`),
+    button('Keep the plan', () => pick({})),
+    button('Skip today', () => { endSitting(); show('body'); }),
+    h('p', { class: 'dim' }, PAIN_ADVICE));
 };
+/** Other moves for the same main muscle, the easier one first. The sets done so far are kept. */
+function openSwap(move) {
+  const open = active();
+  const { avoid, place } = state.prefs;
+  const fits = (m) => m.id !== move.id && canUse(m) && !avoid.includes(m.id) && !(place === 'home' && m.place === 'gym');
+  const easier = easierOf(move);
+  const others = [...new Set([easier, ...reachable().filter((m) => fits(m) && m.muscles.includes(move.muscles[0]))])].filter(Boolean).slice(0, 5);
+  const swap = (m) => () => {
+    ui.queue.unshift({ pathId: open.pathId, milestoneId: open.milestoneId, moveId: m.id, eased: true });
+    saveUi();
+    if (isUntouched(open)) dropActive(); else closeForSwap();
+    go();
+  };
+  openSheet('Change the exercise', (close) => [
+    h('div', { class: 'list' }, others.map((m) => h('button', { type: 'button', class: 'pickrow', onclick: () => { close(); swap(m)(); } },
+      h('span', null, m.name), m === easier && h('span', { class: 'dim' }, 'Easier')))),
+    button(ui.queue.length ? 'Skip to the next one' : 'Leave it out today', () => {
+      close();
+      if (isUntouched(open)) dropActive(); else closeForSwap();
+      if (ui.queue.length) go(); else show('body');
+    })]);
+}
 /** Ends the open session so an easier move can start. Its sets are kept. */
 function closeForSwap(after = null) {
   const open = { ...active(), stopped: 'early', after };
@@ -928,7 +877,8 @@ function countdown(node, endsAt, onEnd) {
 views.practice = ({ note } = {}) => {
   const open = active();
   const move = MOVES[open.moveId];
-  const goal = engine.target(move, state);
+  const planned = engine.target(move, state);
+  const goal = { ...planned, value: ui.fewer?.id === open.id ? ui.fewer.value : ui.screen.fewer ? fewerOf(planned.value) : planned.value };
   const number = open.sets.length + 1;
   const rest = open.sets.length ? +new Date(open.sets.at(-1).at) + move.restSec * 1000 : 0;
   const resting = rest > Date.now() && ui.restSkipped !== `${open.id}:${open.sets.length}`;
@@ -936,9 +886,19 @@ views.practice = ({ note } = {}) => {
   keepAwake();
   cleanUp = () => { stopTimer?.(); letSleep(); };
 
-  const end = (changes, urgent) => () => { updateActive(changes); if (changes.numb) block('numb'); if (changes.pinch) block('pain'); if (urgent) announce(urgent, true); show('after'); };
+  const end = (changes, urgent) => () => { updateActive(changes); if (changes.numb) block('numb'); if (urgent) announce(urgent, true); show('after'); };
+  /** A pinch goes into the log. What happens next is the user's pick. */
+  const pinched = () => {
+    updateActive({ pinch: true });
+    const less = fewerOf(goal.value);
+    openSheet('What do you want to change?', (close) => [
+      less < goal.value && button(`Do ${less} ${move.unit === 'seconds' ? 'seconds' : 'reps'} instead of ${goal.value}`, () => { ui.fewer = { id: open.id, value: less }; saveUi(); close(); go(); }, 'main'),
+      button('Change the exercise', () => { close(); openSwap(move); }, 'dark'),
+      button('Stop this exercise', () => { close(); end({ stopped: 'early' })(); }),
+      h('p', { class: 'dim' }, PAIN_ADVICE)], 'Keep going');
+  };
   const trouble = h('div', { class: 'row' },
-    button('It pinches', end({ pinch: true, stopped: 'pain' }, 'Stop now.'), 'warn'),
+    button('It pinches', pinched, 'warn'),
     button('I feel numb', end({ numb: true, stopped: 'numb' }, 'Stop now. Do not train any more today.'), 'warn'));
   const leave = button('Leave, keep for later', () => show('body'), 'link');
   const small = `${pathOf(open.pathId).name}${ui.queue.length ? `, ${ui.queue.length} more after this` : ''}`;
@@ -947,7 +907,7 @@ views.practice = ({ note } = {}) => {
     const clock = h('div', { class: 'clock', role: 'timer', 'aria-label': 'Rest time left' });
     const skip = () => { ui.restSkipped = `${open.id}:${open.sets.length}`; saveUi(); go(); };
     cleanUp = () => { stopTimer(); letSleep(); };
-    stopTimer = countdown(clock, rest, () => { beep(); announce(`Rest is over. Set ${number}.`); go(); });
+    stopTimer = countdown(clock, rest, () => { beep(); announce(`Rest is over. Set ${number}.`); if (!document.querySelector('dialog')) go(); }); // an open choice stays open
     return fullScreen('Rest', { small: `${move.name}. Next: set ${number} of ${goal.sets}`, leave }, clock,
       button(`Start set ${number}`, skip, 'main'),
       button('Undo last set', () => { updateActive({ sets: open.sets.slice(0, -1) }); go(); }), trouble);
@@ -1025,10 +985,9 @@ views.practice = ({ note } = {}) => {
     timerBox = h('div', { class: 'stack' }, clock, run);
   }
 
-  const easier = easierOf(move);
   const weightBox = weight && stepper(weight, move.stepKg, 'weight');
   return fullScreen(move.name, { small, leave },
-    note && h('p', { class: 'card' }, note), allowedCards(move),
+    note && h('p', { class: 'card' }, note),
     h('div', { class: 'target' },
       h('div', null, h('div', { class: 'big' }, String(goal.value)), h('span', null, `${unit.toLowerCase()}${move.perSide ? ' each side' : ''}`)),
       h('div', null, h('div', { class: 'big mid' }, `Set ${number}`), h('span', null, `of ${goal.sets}${goal.kg ? `, ${goal.kg} kg` : ''}`))),
@@ -1038,12 +997,7 @@ views.practice = ({ note } = {}) => {
     stepper(value, move.unit === 'seconds' ? 5 : 1, unit.toLowerCase()),
     goal.kg > 0 && weightBox,
     h('div', { class: 'row' },
-      easier && button('Swap for easier', () => {
-        ui.queue.unshift({ pathId: open.pathId, milestoneId: open.milestoneId, moveId: easier.id, eased: true });
-        saveUi();
-        if (open.sets.length) closeForSwap(); else dropActive();
-        go();
-      }),
+      button('Swap exercise', () => openSwap(move)),
       button('Stop early', end({ stopped: 'early' }))),
     h('div', { class: 'dock' }, error.node, confirm, done, trouble));
 };
@@ -1056,9 +1010,8 @@ views.after = () => {
   const before = !old && screenFresh() ? ui.screen.before : null;
   const calm = before && !open.numb && !open.pinch && before.back <= 2 && before.shoulder <= 2;
   return fullScreen(open.numb ? 'Stop now' : old ? 'How did it feel when you finished?' : 'How is it now?',
-    { red: open.numb || open.pinch, small: MOVES[open.moveId]?.name },
+    { red: open.numb, small: MOVES[open.moveId]?.name },
     open.numb && h('div', { class: 'card caution' }, h('strong', null, 'No more training today.'), h('p', null, NUMB_WARNING)),
-    open.pinch && h('p', null, h('strong', null, 'Stop this move. No more training today.')),
     calm && button(`Same as before: back ${before.back}, shoulder ${before.shoulder}, not numb`, () => finish({ ...before }, false), 'dark'),
     painForm({ submitText: 'Finish', askNumb: !open.numb, onSubmit: finish }));
 };
@@ -1070,21 +1023,23 @@ function finish(after, numb) {
   if (numb && !session.stopped) session.stopped = 'numb';
   // An old session belongs to the day it was done, not to today.
   if (+now() - touched > SITTING_MS) session.endedAt = new Date(touched).toISOString();
-  if (isHigh(after)) block('pain');
   if (numb) block('numb');
   const { state: next, message } = engine.finishSession(state, session, content, now());
   commit(next);
-  const hurt = engine.painRule({ ...after, numb: session.numb, pinch: session.pinch }) !== 'ok';
-  if (hurt) endSitting();
-  else if (screenFresh()) { ui.screen = { ...ui.screen, at: +now(), before: { ...after } }; saveUi(); } // the newest scores open the next move
+  if (session.numb) endSitting();
+  else if (screenFresh()) { // the newest scores open the next move
+    const asks = engine.painRule({ ...after, numb: false, pinch: false }) === 'choose' && !ui.screen.chosen;
+    ui.screen = { ...ui.screen, at: +now(), before: { ...after }, pending: asks };
+    saveUi();
+  }
   const ids = ui.sitting.includes(open.id) ? ui.sitting : [open.id];
-  show('finished', { message, hurt, numb: session.numb, ids });
+  show('finished', { message, numb: session.numb, ids });
 }
 
-/** After a good session: what it changed. After pain, numbness or a warning sign: only the safety text. */
-views.finished = ({ message, hurt, numb, ids }) => {
+/** After a session: what it changed. After numbness or a warning sign: only the safety text. */
+views.finished = ({ message, numb, ids }) => {
   const closed = blocked();
-  if (hurt || closed) {
+  if (numb || closed) {
     announce(message, true);
     return fullScreen('Saved. Stop for today', { red: true },
       h('p', null, message), numb && h('p', null, h('strong', null, NUMB_WARNING)),
@@ -1121,7 +1076,6 @@ function closeProposals() {
 function fill(turn, result) {
   if (result.safety === 'emergency') block('redflag');
   if (result.safety === 'numb') block('numb');
-  if (result.safety === 'pain') endSitting();
   Object.assign(turn, { proposal: coach.propose(result, state, content, now()), safety: result.safety });
   announce(turn.proposal.reply, !!result.safety);
 }
@@ -1133,7 +1087,7 @@ function drawChat() {
   mine.style.scrollMarginTop = `${(root.querySelector('.banner')?.offsetHeight || 0) + 16}px`;
   mine.scrollIntoView({ block: 'start' });
 }
-const REPLY_TITLE = { emergency: 'Get emergency care now', numb: 'Stop training for now', pain: 'Stop the move that hurts', unsure: 'Check the warning signs' };
+const REPLY_TITLE = { emergency: 'Get emergency care now', numb: 'Stop training for now', pain: 'You choose what to change', unsure: 'Check the warning signs' };
 const ASKS_PLAN = /\b(what|show|see)\b.*\b(plan|settings)\b/i;
 
 function prefsText({ focus, intensity, minutes, avoid, place }) {
@@ -1335,17 +1289,6 @@ function weightSection(bodyTrend) {
     points.length > 1 ? lineChart(points, 'kg', 'Body weight')
       : h('p', { class: 'dim' }, points.length ? `${points[0].value} kg on ${dateText(points[0].date)}` : 'No entries yet.'));
 }
-function clearanceSection() {
-  const rows = Object.keys(AREAS).filter((a) => state.clearance[a]).map((area) => {
-    const c = state.clearance[area];
-    return h('div', { class: 'stack' }, h('p', null, h('strong', null, `Your ${AREAS[area]}: `), `${c.by}, ${dateText(c.date)}. Allowed: ${c.allowed}`),
-      button('Remove', () => openSheet(`Remove clearance for your ${AREAS[area]}?`, () => [h('p', null, 'Steps that need it lock again. Your log stays.'),
-        button('Remove clearance', () => { setClearance(area, null); flash = 'Clearance removed.'; show('wins'); }, 'dark')]),
-      '', { 'aria-label': `Remove clearance for your ${AREAS[area]}` }));
-  });
-  return rows.length > 0 && h('section', { class: 'card' }, h('h3', null, 'What a clinician allowed'), rows);
-}
-
 function openExport() {
   const markSaved = () => commit(saved);
   const saved = { ...state, lastBackupAt: now().toISOString() };
@@ -1392,11 +1335,10 @@ function openImport() {
       const result = store.importText(box.input.value);
       if (result.error) { error.show(result.error, box.input); return; }
       const s = result.state;
-      const cleared = Object.keys(AREAS).filter((a) => s.clearance[a]);
       const title = h('h3', { tabindex: '-1' }, 'This backup holds');
       preview.replaceChildren(h('div', { class: 'card notice' }, title,
         h('ul', null, [`Started ${dateText(s.createdAt)}`, plural(s.sessions.length, 'session'), `${plural(Object.keys(s.passed).length, 'step')} passed`,
-          `${plural(s.body.length, 'weight')} and ${plural(s.checks.length, 'weekly check')}`, cleared.length ? `Cleared: ${areaNames(cleared)}` : 'No clearances'].map((t) => h('li', null, t))),
+          `${plural(s.body.length, 'weight')} and ${plural(s.checks.length, 'weekly check')}`].map((t) => h('li', null, t))),
         h('p', null, `It replaces everything here now, including ${plural(state.sessions.length, 'session')}.`),
         button('Replace my log', () => {
           commit(keepBlock(s, state));
@@ -1414,8 +1356,8 @@ function openSettings() {
   openSheet('Settings', () => [
     h('section', { class: 'card' }, h('h3', null, 'Backup'),
       h('p', { class: 'dim' }, state.lastBackupAt ? `Last export ${dateText(state.lastBackupAt)}` : `No export yet. ${isPreview ? 'This preview may not keep your log.' : 'Your log is only on this phone.'}`),
-      h('div', { class: 'row' }, button('Export', openExport, 'dark'), button('Import', openImport))),
-    clearanceSection(),
+      h('div', { class: 'row' }, button('Export', openExport, 'dark'), button('Import', openImport)),
+      h('p', { class: 'dim' }, `App version ${APP_VERSION}`)),
     h('details', null, h('summary', null, 'Where the exercises come from'),
       h('p', null, 'This logs training. It does not diagnose.'),
       h('ul', null, SOURCES.map((s) => h('li', null, webLink(s.title, s.url), `. ${s.usedFor}.`))))]);
@@ -1443,7 +1385,7 @@ function checkIdle() {
   if (!ui.screen || screenFresh()) return;
   ui.screen = null;
   saveUi();
-  if (['practice', 'easier', 'allowed'].includes(view)) show('redFlags', { note: IDLE_NOTE });
+  if (['practice', 'choose'].includes(view)) show('redFlags', { note: IDLE_NOTE });
   else if (view === 'after') show('after'); // drops the shortcut with the old scores
 }
 setInterval(checkIdle, 1000);
@@ -1467,9 +1409,27 @@ if (ui.redFlagAt) { // version 1 kept a warning sign here for one day only
 }
 if (loaded.recovered) flash = 'The newest copy of your log could not be read. The copy before it is open now.';
 if (!ui.noteSeen) show('welcome');
-else if (screenFresh() && (active() ? MOVES[active().moveId] : ui.screen.pending)) go(); // back to the same move, or to the easier pick
+else if (screenFresh() && (active() ? MOVES[active().moveId] : ui.screen.pending)) go(); // back to the same move, or to the open choice
 else show('body');
 
 try {
-  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    const { serviceWorker } = navigator;
+    let had = Boolean(serviceWorker.controller); // the first install is not an update
+    let updated = false;
+    // The new version opens only from a main screen with nothing open or typed, never in the middle of a session or a chat.
+    const openUpdate = () => {
+      const busy = !['body', 'paths', 'wins'].includes(view) || document.querySelector('dialog') || [...document.querySelectorAll('input, textarea')].some((i) => i.value !== i.defaultValue);
+      if (updated && !busy) location.reload();
+    };
+    serviceWorker.addEventListener('controllerchange', () => { updated = had; had = true; openUpdate(); });
+    serviceWorker.register('./sw.js').then((registration) => {
+      // A Home Screen app wakes up without loading again, so look for a new version then too.
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
+        openUpdate();
+        registration.update().catch(() => {});
+      });
+    }).catch(() => {});
+  }
 } catch { /* sandboxed page: works online only */ }

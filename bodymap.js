@@ -49,10 +49,8 @@ function gainText({ mode, before, after, change }) {
   if (same(change)) return { text: isScore ? `${show(after)}, your best lift is unchanged` : `Same as last time, ${show(after)} since you started`, change: '0' };
   return { text: `${show(before)} to ${show(after)}${isScore ? '' : ' since you started'}`, change: signed(change, 1) };
 }
-const areaList = (areas) => areas.join(' and ');
 function hint(id, m, bodyKg) {
   if (!STANDARDS[id]) return 'Shows your own change only.';
-  if (m.locked.length) return `Score opens after your ${areaList(m.locked)} ${m.locked.length > 1 ? 'are' : 'is'} cleared.`;
   if (!bodyKg) return 'A score also needs your body weight.';
   return `Score starts with: ${m.lift}.`;
 }
