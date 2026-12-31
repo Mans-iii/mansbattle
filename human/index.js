@@ -19,6 +19,7 @@ class Exercise {
     this.hands = { R: gripR, L: gripL };
     this.view = camera(cam);
     this.frame = FRAMES[id];
+    this.low = body === 'lie' || body === 'plank'; // room above, so a wide picture may come closer
     this.place = new Things(3000, 18000);
     this.scene?.(this.place);
   }
@@ -56,7 +57,7 @@ export function figure({ id, name, muscles }, failed) {
   const fresh = () => { look = undefined; };
   const size = new ResizeObserver(() => {
     const w = Math.round(cv.clientWidth * Math.min(devicePixelRatio, 2.5));
-    if (w && w !== cv.width) { cv.width = w; cv.height = Math.round(w * 0.75); fresh(); }
+    if (w && w !== cv.width) { cv.width = w; cv.height = Math.round(w * cv.clientHeight / cv.clientWidth); fresh(); }
   });
   const view = new IntersectionObserver((list) => { near = list.at(-1).isIntersecting; });
   const step = (time) => {

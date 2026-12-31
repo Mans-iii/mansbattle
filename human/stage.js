@@ -182,7 +182,8 @@ export function show(exercise, muscles, ms, canvas, look) {
   start();
   const { body, tools, scene } = exercise.meshes(ms);
   const { width: w, height: h } = canvas;
-  const [x, y, tall] = exercise.frame;
+  const [x, y, high] = exercise.frame; // measured for a 4:3 picture
+  const tall = exercise.low ? high * Math.min(1, (4 / 3) * (h / w)) : high;
   const stage = gl.canvas;
   if (stage.width !== w || stage.height !== h) { stage.width = w; stage.height = h; }
   gl.viewport(0, 0, w, h);
