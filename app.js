@@ -164,7 +164,7 @@ const webLink = (text, url) => h('a', { href: url, target: '_blank', rel: 'noope
 // ---------- saved data ----------
 /** Shown inside another page: storage may be missing, or cleared when that page closes. */
 const isPreview = window.self !== window.top;
-const APP_VERSION = 12; // the same number as in sw.js
+const APP_VERSION = 13; // the same number as in sw.js
 const loaded = store.load(now());
 let state = loaded.state;
 let storageOk = loaded.ok;
