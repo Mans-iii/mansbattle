@@ -52,7 +52,8 @@ export function dayNo(value) {
 }
 const endOf = (s) => s.endedAt || s.startedAt;
 const sessionDay = (s) => dayNo(endOf(s));
-const byTime = (a, b) => toDate(endOf(a)) - toDate(endOf(b)) || toDate(a.startedAt) - toDate(b.startedAt);
+const byTime = (a, b) =>
+  toDate(endOf(a)) - toDate(endOf(b)) || toDate(a.startedAt) - toDate(b.startedAt);
 const byDate = (a, b) => toDate(a.date) - toDate(b.date);
 
 function score(value) {
@@ -64,9 +65,15 @@ export const PAINFUL = 5;
 const scoresOf = (s) => [s.before, s.after].flatMap((p) => AREAS.map((a) => score(p && p[a])));
 
 const isClean = (s) =>
-  !!s.endedAt && !s.stopped && !s.numb && !s.pinch && s.sets.length > 0 && scoresOf(s).every((n) => n < PAINFUL);
+  !!s.endedAt &&
+  !s.stopped &&
+  !s.numb &&
+  !s.pinch &&
+  s.sets.length > 0 &&
+  scoresOf(s).every((n) => n < PAINFUL);
 const isNumbSession = (s) => !!s.numb || s.stopped === 'numb';
-const isPainSession = (s) => !!s.pinch || s.stopped === 'pain' || scoresOf(s).some((n) => n >= PAINFUL);
+const isPainSession = (s) =>
+  !!s.pinch || s.stopped === 'pain' || scoresOf(s).some((n) => n >= PAINFUL);
 
 const moveSessions = (state, moveId) =>
   state.sessions.filter((s) => s.moveId === moveId && s.endedAt).sort(byTime);
@@ -111,7 +118,10 @@ export function newState(now) {
 
 // ---------- safety ----------
 export function redFlagResult(answersArray) {
-  const ok = Array.isArray(answersArray) && answersArray.length > 0 && answersArray.every((a) => a === false);
+  const ok =
+    Array.isArray(answersArray) &&
+    answersArray.length > 0 &&
+    answersArray.every((a) => a === false);
   return ok ? 'ok' : 'stop';
 }
 
@@ -134,7 +144,12 @@ export function isPaused(state, moveId, now) {
 }
 
 // ---------- blocks and the single gate ----------
-const blocksOf = (state) => ({ redFlagAt: null, numbAt: null, painAt: null, ...(state.blocks || {}) });
+const blocksOf = (state) => ({
+  redFlagAt: null,
+  numbAt: null,
+  painAt: null,
+  ...(state.blocks || {}),
+});
 
 export function setBlock(state, kind, now) {
   const key = { redflag: 'redFlagAt', numb: 'numbAt' }[kind];
@@ -146,8 +161,11 @@ export function trainingBlock(state, now) {
   const { redFlagAt, numbAt } = blocksOf(state);
   if (redFlagAt) return 'redflag';
   const today = dayNo(now);
-  const isToday = (numbAt && dayNo(numbAt) === today) ||
-    state.sessions.some((s) => isNumbSession(s) && (sessionDay(s) === today || dayNo(s.startedAt) === today));
+  const isToday =
+    (numbAt && dayNo(numbAt) === today) ||
+    state.sessions.some(
+      (s) => isNumbSession(s) && (sessionDay(s) === today || dayNo(s.startedAt) === today),
+    );
   return isToday ? 'numb' : null;
 }
 
@@ -160,12 +178,17 @@ export function clearRedFlag(state, details, now) {
   if (!(day >= dayNo(redFlagAt) && day <= dayNo(now))) return state; // an unreadable date fails too
   return {
     ...state,
-    blocks: { ...blocksOf(state), redFlagAt: null, redFlagCleared: { by: by.trim(), date, flaggedAt: redFlagAt } },
+    blocks: {
+      ...blocksOf(state),
+      redFlagAt: null,
+      redFlagCleared: { by: by.trim(), date, flaggedAt: redFlagAt },
+    },
   };
 }
 
 export function canTrain(move, state, now) {
-  const reason = trainingBlock(state, now) ||
+  const reason =
+    trainingBlock(state, now) ||
     (!move ? 'unknown' : isPaused(state, move.id, now) ? 'paused' : null);
   return { ok: !reason, reason };
 }
@@ -200,7 +223,8 @@ export function target(move, state, now = new Date()) {
   } else if (intensity === 'harder' && !recentTrouble(state, now)) {
     const all = moveSessions(state, move.id);
     const lastTwo = all.slice(-2);
-    const earned = lastTwo.length === 2 && lastTwo.every((s) => isClean(s) && s.morning !== 'worse');
+    const earned =
+      lastTwo.length === 2 && lastTwo.every((s) => isClean(s) && s.morning !== 'worse');
     const isRecovery = all.some((s) => s.pathId === 'recover');
     if (earned && !isRecovery) sets = Math.max(sets, Math.min(3, sets + 1));
   }
@@ -208,7 +232,9 @@ export function target(move, state, now = new Date()) {
 }
 
 export function detrain(state, moveId, now) {
-  const last = moveSessions(state, moveId).filter((s) => s.sets.length > 0).at(-1);
+  const last = moveSessions(state, moveId)
+    .filter((s) => s.sets.length > 0)
+    .at(-1);
   const level = has(state.levels, moveId) ? state.levels[moveId] : null;
   const gapDays = last ? dayNo(now) - sessionDay(last) : 0;
   const result = (action, next) => ({ state: next, action, gapDays });
@@ -250,9 +276,11 @@ export function finishSession(state, session, content, now) {
 
   let message = 'Session saved. Tomorrow, tell the app how your morning felt.';
   if (done.numb || done.stopped === 'numb') {
-    message = 'Session saved. You noted numbness, so stop for today. If it does not settle or it gets worse, get medical advice.';
+    message =
+      'Session saved. You noted numbness, so stop for today. If it does not settle or it gets worse, get medical advice.';
   } else if (isPainSession(done)) {
-    message = 'Session saved. You noted a pinch or pain of 5 or more, so the target of this move stays where it is.';
+    message =
+      'Session saved. You noted a pinch or pain of 5 or more, so the target of this move stays where it is.';
   } else if (done.stopped === 'early') {
     message = 'Session saved. Stopping early counts just the same.';
   } else if (!isClean(done)) {
@@ -263,11 +291,15 @@ export function finishSession(state, session, content, now) {
 
 export function pendingMorning(state, now) {
   const today = dayNo(now);
-  return state.sessions.filter((s) => s.endedAt && !s.morning && sessionDay(s) < today).sort(byTime);
+  return state.sessions
+    .filter((s) => s.endedAt && !s.morning && sessionDay(s) < today)
+    .sort(byTime);
 }
 
 function reachedPass(state, milestone, move) {
-  const clean = moveSessions(state, move.id).filter((s) => s.milestoneId === milestone.id && isClean(s));
+  const clean = moveSessions(state, move.id).filter(
+    (s) => s.milestoneId === milestone.id && isClean(s),
+  );
   const days = [...new Set(clean.map(sessionDay))].slice(-2);
   if (days.length < 2) return null;
   const recent = clean.filter((s) => days.includes(sessionDay(s)));
@@ -298,10 +330,14 @@ function progressed(state, session, move, milestone, now) {
   if (level.value < top) return { ...level, value: Math.min(top, level.value + stepOf(move)) };
 
   const [a, b] = all.slice(-2);
-  const twice = !!b && sessionDay(a) !== sessionDay(b) && [a, b].every(
-    (s) => isClean(s) && s.morning === 'normal' && setsReach(s.sets, move.sets, top, level.kg),
-  );
-  if (twice && move.loadable && move.stepKg > 0) return { value: move.low, kg: level.kg + move.stepKg };
+  const twice =
+    !!b &&
+    sessionDay(a) !== sessionDay(b) &&
+    [a, b].every(
+      (s) => isClean(s) && s.morning === 'normal' && setsReach(s.sets, move.sets, top, level.kg),
+    );
+  if (twice && move.loadable && move.stepKg > 0)
+    return { value: move.low, kg: level.kg + move.stepKg };
   return level;
 }
 
@@ -315,8 +351,12 @@ function lowered(state, move) {
 
 export function setMorning(state, sessionId, answer, content, now = new Date()) {
   const session = state.sessions.find((s) => s.id === sessionId);
-  const valid = session && session.endedAt && (answer === 'normal' || answer === 'worse') &&
-    session.morning !== answer && session.morning !== 'worse';
+  const valid =
+    session &&
+    session.endedAt &&
+    (answer === 'normal' || answer === 'worse') &&
+    session.morning !== answer &&
+    session.morning !== 'worse';
   if (!valid) return { state, passedMilestone: null };
 
   const answered = { ...session, morning: answer };
@@ -385,21 +425,27 @@ export function today(content, state, now) {
     return null;
   };
   const item = (path, milestone, move) => ({
-    path, milestone, move,
+    path,
+    milestone,
+    move,
     paused: isPaused(state, move.id, now),
   });
 
   /** Up to 3 steps of a rotate path, longest untrained first. */
   const rotation = (path, taken) => {
     const todayNo = dayNo(now);
-    const earlier = state.sessions.filter((s) => s.endedAt && s.sets.length > 0 && sessionDay(s) < todayNo);
+    const earlier = state.sessions.filter(
+      (s) => s.endedAt && s.sets.length > 0 && sessionDay(s) < todayNo,
+    );
     const last = (test) => Math.max(0, ...earlier.filter(test).map(sessionDay));
-    const works = (s, muscle) => ((getMove(content, s.moveId) || {}).muscles || []).includes(muscle);
+    const works = (s, muscle) =>
+      ((getMove(content, s.moveId) || {}).muscles || []).includes(muscle);
     const open = path.milestones
       .map((milestone) => ({ milestone, move: getMove(content, milestone.moveId) }))
       .filter(({ move }) => move)
       .map(({ milestone, move }) => ({
-        milestone, move,
+        milestone,
+        move,
         done: last((s) => s.milestoneId === milestone.id),
         trained: last((s) => s.pathId !== 'recover' && works(s, (move.muscles || [])[0])),
       }))
@@ -434,7 +480,10 @@ export function today(content, state, now) {
     const items = [];
     for (const m of open.slice(-5)) {
       const chosen = pick(moveAt(m));
-      if (chosen && !seen.has(chosen.id)) { seen.add(chosen.id); items.push(item(path, m, chosen)); }
+      if (chosen && !seen.has(chosen.id)) {
+        seen.add(chosen.id);
+        items.push(item(path, m, chosen));
+      }
     }
     // Recovery is never dropped, even if every move is on the avoid list.
     if (!items.length) {
@@ -445,32 +494,55 @@ export function today(content, state, now) {
   };
 
   const itemsOf = (path, taken = []) =>
-    (path.id === 'recover' ? routine(path) : path.rotate ? rotation(path, taken) : plan(path));
+    path.id === 'recover' ? routine(path) : path.rotate ? rotation(path, taken) : plan(path);
 
   let ids = [...new Set(['recover', ...day.pathIds])];
-  const focus = content.PATHS.find((p) => p.id === prefs.focus && p.id !== 'recover' && p.milestones.length);
+  const focus = content.PATHS.find(
+    (p) => p.id === prefs.focus && p.id !== 'recover' && p.milestones.length,
+  );
   if (focus && day.kind !== 'easy' && itemsOf(focus).length) {
     const others = ids.filter((id) => id !== 'recover' && id !== focus.id);
     if (!ids.includes(focus.id)) others.pop(); // keep the day the same length
     ids = ['recover', focus.id, ...others];
   }
-  const paths = ids.map((id) => content.PATHS.find((p) => p.id === id)).filter((p) => p && p.milestones.length);
+  const paths = ids
+    .map((id) => content.PATHS.find((p) => p.id === id))
+    .filter((p) => p && p.milestones.length);
   // Rotating paths choose last, so they can step around what the other paths already use.
   const fixed = new Map(paths.filter((p) => !p.rotate).map((p) => [p.id, itemsOf(p)]));
   const taken = [...fixed.values()].flat().map((i) => i.move.id);
   const items = paths.flatMap((p) => fixed.get(p.id) || itemsOf(p, taken));
 
   // The warm-up walk is the first thing to go on a short day.
-  const warmup = day.warmup && !(isNum(prefs.minutes) && estimateMinutes(items, state, now) + day.warmup.minutes > prefs.minutes) ? day.warmup : null;
+  const warmup =
+    day.warmup &&
+    !(
+      isNum(prefs.minutes) &&
+      estimateMinutes(items, state, now) + day.warmup.minutes > prefs.minutes
+    )
+      ? day.warmup
+      : null;
   if (isNum(prefs.minutes)) {
-    while (items.length > 1 && items.at(-1).path.id !== 'recover' && estimateMinutes(items, state, now) > prefs.minutes) items.pop();
+    while (
+      items.length > 1 &&
+      items.at(-1).path.id !== 'recover' &&
+      estimateMinutes(items, state, now) > prefs.minutes
+    )
+      items.pop();
   }
   return { day, items, warmup };
 }
 
 // ---------- recovery checks ----------
 export function addCheck(state, { standMin, pinch }, now) {
-  if (!isNum(standMin) || standMin < 0 || standMin > 1440 || !isNum(pinch) || Number.isNaN(score(pinch))) return state;
+  if (
+    !isNum(standMin) ||
+    standMin < 0 ||
+    standMin > 1440 ||
+    !isNum(pinch) ||
+    Number.isNaN(score(pinch))
+  )
+    return state;
   const others = (state.checks || []).filter((c) => dayNo(c.date) !== dayNo(now));
   return { ...state, checks: [...others, { date: now.toISOString(), standMin, pinch }] };
 }
@@ -490,11 +562,14 @@ export function wins(state, content, now) {
   const today = dayNo(now);
   const monday = today - ((now.getDay() + 6) % 7);
   const ended = state.sessions.filter((s) => s.endedAt);
-  const sessionsThisWeek = ended.filter((s) => sessionDay(s) >= monday && sessionDay(s) <= today).length;
+  const sessionsThisWeek = ended.filter(
+    (s) => sessionDay(s) >= monday && sessionDay(s) <= today,
+  ).length;
 
   // Same rule as the body map: a session with pain or a worse morning is never a best.
   const bestByMove = {};
-  const counts = (s) => s.morning !== 'worse' && isClean({ ...s, stopped: s.stopped === 'early' ? null : s.stopped });
+  const counts = (s) =>
+    s.morning !== 'worse' && isClean({ ...s, stopped: s.stopped === 'early' ? null : s.stopped });
   for (const s of ended.filter(counts)) {
     for (const set of s.sets) {
       const best = bestByMove[s.moveId];
@@ -504,5 +579,10 @@ export function wins(state, content, now) {
       }
     }
   }
-  return { passed, sessionsThisWeek, bodyTrend: state.body.map((b) => ({ ...b })).sort(byDate), bestByMove };
+  return {
+    passed,
+    sessionsThisWeek,
+    bodyTrend: state.body.map((b) => ({ ...b })).sort(byDate),
+    bestByMove,
+  };
 }

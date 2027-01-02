@@ -44,45 +44,73 @@ function canWrite() {
   if (!write(PROBE, '1')) return false;
   try {
     storage().removeItem(PROBE);
-  } catch { /* a leftover probe is harmless */ }
+  } catch {
+    /* a leftover probe is harmless */
+  }
   return true;
 }
 
 // ---------- validation ----------
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-const isNum = (v, min = 0, max = Infinity) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
+const isNum = (v, min = 0, max = Infinity) =>
+  typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
 const isText = (v) => typeof v === 'string' && v.trim() !== '';
 const isDate = (v) => isText(v) && /^\d{4}-\d{2}-\d{2}/.test(v) && !Number.isNaN(Date.parse(v));
 const isScores = (v) => isObj(v) && isNum(v.back, 0, 10) && isNum(v.shoulder, 0, 10);
 const orNull = (check) => (v) => v === null || check(v);
-const oneOf = (...list) => (v) => list.includes(v);
+const oneOf =
+  (...list) =>
+  (v) =>
+    list.includes(v);
 const listOf = (check) => (v) => Array.isArray(v) && v.every(check);
 const mapOf = (check) => (v) => isObj(v) && Object.values(v).every(check);
 
 const isClearance = orNull((c) => isObj(c) && isText(c.by) && isDate(c.date) && isText(c.allowed));
-const isSet = (x) => isObj(x) && isNum(x.value) && (x.kg == null || isNum(x.kg)) && (isDate(x.at) || isNum(x.at));
+const isSet = (x) =>
+  isObj(x) && isNum(x.value) && (x.kg == null || isNum(x.kg)) && (isDate(x.at) || isNum(x.at));
 const isSession = (s) =>
-  isObj(s) && [s.id, s.pathId, s.milestoneId, s.moveId].every(isText) &&
-  isDate(s.startedAt) && orNull(isDate)(s.endedAt) &&
-  isScores(s.before) && orNull(isScores)(s.after) && listOf(isSet)(s.sets) &&
-  typeof s.numb === 'boolean' && typeof s.pinch === 'boolean' &&
-  oneOf(null, 'normal', 'worse')(s.morning) && oneOf(null, 'pain', 'numb', 'early')(s.stopped);
+  isObj(s) &&
+  [s.id, s.pathId, s.milestoneId, s.moveId].every(isText) &&
+  isDate(s.startedAt) &&
+  orNull(isDate)(s.endedAt) &&
+  isScores(s.before) &&
+  orNull(isScores)(s.after) &&
+  listOf(isSet)(s.sets) &&
+  typeof s.numb === 'boolean' &&
+  typeof s.pinch === 'boolean' &&
+  oneOf(null, 'normal', 'worse')(s.morning) &&
+  oneOf(null, 'pain', 'numb', 'early')(s.stopped);
 const isPrefs = (p) =>
-  isObj(p) && orNull(isText)(p.focus) && oneOf('lighter', 'normal', 'harder')(p.intensity) &&
-  orNull((n) => isNum(n, 10, 60))(p.minutes) && listOf(isText)(p.avoid) && oneOf('any', 'home', 'gym')(p.place);
+  isObj(p) &&
+  orNull(isText)(p.focus) &&
+  oneOf('lighter', 'normal', 'harder')(p.intensity) &&
+  orNull((n) => isNum(n, 10, 60))(p.minutes) &&
+  listOf(isText)(p.avoid) &&
+  oneOf('any', 'home', 'gym')(p.place);
 
 const isBlocks = (b) =>
-  isObj(b) && orNull(isDate)(b.redFlagAt) && orNull(isDate)(b.numbAt) && orNull(isDate)(b.painAt) &&
+  isObj(b) &&
+  orNull(isDate)(b.redFlagAt) &&
+  orNull(isDate)(b.numbAt) &&
+  orNull(isDate)(b.painAt) &&
   (b.redFlagCleared == null || (isObj(b.redFlagCleared) && isDate(b.redFlagCleared.flaggedAt)));
 
 const FIELDS = {
   createdAt: ['start date', isDate],
   clearance: ['clearances', (c) => isObj(c) && isClearance(c.back) && isClearance(c.shoulder)],
-  sessions: ['sessions', (v) => listOf(isSession)(v) && new Set(v.map((s) => s.id)).size === v.length],
+  sessions: [
+    'sessions',
+    (v) => listOf(isSession)(v) && new Set(v.map((s) => s.id)).size === v.length,
+  ],
   passed: ['passed milestones', mapOf(isDate)],
   body: ['body weight entries', listOf((b) => isObj(b) && isDate(b.date) && isNum(b.kg, 1, 500))],
   levels: ['levels', mapOf((l) => isObj(l) && isNum(l.value, 1) && isNum(l.kg))],
-  checks: ['weekly checks', listOf((c) => isObj(c) && isDate(c.date) && isNum(c.standMin, 0, 1440) && isNum(c.pinch, 0, 10))],
+  checks: [
+    'weekly checks',
+    listOf(
+      (c) => isObj(c) && isDate(c.date) && isNum(c.standMin, 0, 1440) && isNum(c.pinch, 0, 10),
+    ),
+  ],
   prefs: ['preferences', isPrefs],
   blocks: ['training blocks', isBlocks],
   moveOk: ['confirmed moves', mapOf(isDate)],
@@ -98,7 +126,8 @@ function parseState(text) {
     return { error: 'This backup is incomplete or is not valid. Nothing was changed.' };
   }
   if (!isObj(raw)) return { error: 'This is not a MansBattle backup. Nothing was changed.' };
-  if (raw.schema !== 1) return { error: 'This backup is from a different version. Nothing was changed.' };
+  if (raw.schema !== 1)
+    return { error: 'This backup is from a different version. Nothing was changed.' };
   // Fields added after the first release may be missing; wrong ones are still refused.
   const { prefs, checks, blocks, moveOk } = newState(new Date(0));
   const state = { ...raw };
@@ -109,7 +138,8 @@ function parseState(text) {
   else if (isObj(state.blocks)) state.blocks = { ...blocks, ...state.blocks };
   if (state.moveOk === undefined) state.moveOk = moveOk;
   for (const [key, [label, check]] of Object.entries(FIELDS)) {
-    if (!check(state[key])) return { error: `This backup has a problem in its ${label}. Nothing was changed.` };
+    if (!check(state[key]))
+      return { error: `This backup has a problem in its ${label}. Nothing was changed.` };
   }
   return { state };
 }
@@ -122,23 +152,36 @@ const MAX_KG = 300;
 
 /** Areas whose clearance is dated after today. */
 const futureClearances = (state, now) =>
-  ['back', 'shoulder'].filter((a) => state.clearance[a] && dayNo(state.clearance[a].date) > dayNo(now));
+  ['back', 'shoulder'].filter(
+    (a) => state.clearance[a] && dayNo(state.clearance[a].date) > dayNo(now),
+  );
 
 function limit(state, now) {
   const cap = (moveId, x) => {
     const move = Object.hasOwn(MOVES, moveId) ? MOVES[moveId] : null;
     const most = move && move.unit === 'reps' ? MAX_REPS : MAX_SECONDS;
-    return { ...x, value: Math.min(x.value, most), ...(x.kg == null ? {} : { kg: Math.min(x.kg, MAX_KG) }) };
+    return {
+      ...x,
+      value: Math.min(x.value, most),
+      ...(x.kg == null ? {} : { kg: Math.min(x.kg, MAX_KG) }),
+    };
   };
-  const newestOpen = state.sessions.filter((s) => !s.endedAt)
+  const newestOpen = state.sessions
+    .filter((s) => !s.endedAt)
     .reduce((a, b) => (a && Date.parse(a.startedAt) >= Date.parse(b.startedAt) ? a : b), null);
   const sessions = state.sessions.map((s) => {
     const next = { ...s, sets: s.sets.map((x) => cap(s.moveId, x)) };
-    return s.endedAt || s === newestOpen ? next : { ...next, endedAt: s.startedAt, stopped: s.stopped || 'early' };
+    return s.endedAt || s === newestOpen
+      ? next
+      : { ...next, endedAt: s.startedAt, stopped: s.stopped || 'early' };
   });
-  const levels = Object.fromEntries(Object.entries(state.levels).map(([id, l]) => [id, cap(id, l)]));
+  const levels = Object.fromEntries(
+    Object.entries(state.levels).map(([id, l]) => [id, cap(id, l)]),
+  );
   // A confirmation from the future would outlive a newer clearance, so it has to be asked again.
-  const moveOk = Object.fromEntries(Object.entries(state.moveOk).filter(([, at]) => dayNo(at) <= dayNo(now)));
+  const moveOk = Object.fromEntries(
+    Object.entries(state.moveOk).filter(([, at]) => dayNo(at) <= dayNo(now)),
+  );
   const clearance = { ...state.clearance };
   for (const area of futureClearances(state, now)) clearance[area] = null;
   return { ...state, sessions, levels, moveOk, clearance };
@@ -185,6 +228,7 @@ export function importText(text, now = new Date()) {
   if (!isText(text)) return { error: 'There is no backup text to read. Nothing was changed.' };
   const { state, error } = parseState(text.trim());
   if (error) return { error };
-  if (futureClearances(state, now).length) return { error: 'This backup has a clearance dated in the future. Nothing was changed.' };
+  if (futureClearances(state, now).length)
+    return { error: 'This backup has a clearance dated in the future. Nothing was changed.' };
   return { state: limit(state, now) };
 }

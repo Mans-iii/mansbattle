@@ -79,7 +79,9 @@ export function scoreOf(oneRep, m) {
   if (!m || !isNum(oneRep)) return null;
   const [median, elite] = m;
   if (oneRep <= 0) return 0;
-  return oneRep <= median ? (oneRep / median) * 50 : 50 + ((oneRep - median) / (elite - median)) * 50;
+  return oneRep <= median
+    ? (oneRep / median) * 50
+    : 50 + ((oneRep - median) / (elite - median)) * 50;
 }
 
 // ---------- sessions ----------
@@ -87,7 +89,12 @@ function isUsable(s, today) {
   if (!s.endedAt || !(dayNo(s.endedAt) <= today)) return false;
   if (s.numb || s.pinch || s.stopped === 'pain' || s.stopped === 'numb') return false;
   if (s.morning === 'worse') return false;
-  if (![s.before, s.after].every((p) => p && AREAS.every((a) => isNum(p[a]) && p[a] >= 0 && p[a] < PAINFUL))) return false;
+  if (
+    ![s.before, s.after].every(
+      (p) => p && AREAS.every((a) => isNum(p[a]) && p[a] >= 0 && p[a] < PAINFUL),
+    )
+  )
+    return false;
   return Array.isArray(s.sets) && s.sets.some((x) => x.value > 0);
 }
 const bestSet = (s) => Math.max(0, ...s.sets.map((x) => e1rm(x.kg, x.value)));
@@ -95,7 +102,8 @@ const bestSet = (s) => Math.max(0, ...s.sets.map((x) => e1rm(x.kg, x.value)));
 /** Percent change between two sessions of one move, or null when there is nothing to compare with. */
 function percentChange(from, to, move) {
   const count = Math.min(from.sets.length, to.sets.length);
-  const measure = (s) => (move.loadable ? bestSet(s) : mean(s.sets.slice(0, count).map((x) => x.value || 0)));
+  const measure = (s) =>
+    move.loadable ? bestSet(s) : mean(s.sets.slice(0, count).map((x) => x.value || 0));
   const start = measure(from);
   return start > 0 ? (measure(to) / start - 1) * 100 : null;
 }
@@ -103,13 +111,16 @@ function percentChange(from, to, move) {
 function bodyWeight(state, today) {
   const known = (state.body || []).filter((b) => isNum(b.kg) && b.kg > 0 && dayNo(b.date) <= today);
   // The latest entry; on a tie the one written last.
-  return known.length ? known.reduce((a, b) => (toDate(b.date) >= toDate(a.date) ? b : a)).kg : null;
+  return known.length
+    ? known.reduce((a, b) => (toDate(b.date) >= toDate(a.date) ? b : a)).kg
+    : null;
 }
 
 /** Usable sessions of known moves, oldest first. */
-const usableSessions = (state, content, today) => (state.sessions || [])
-  .filter((s) => has(content.MOVES, s.moveId) && isUsable(s, today))
-  .sort((a, b) => toDate(a.endedAt) - toDate(b.endedAt));
+const usableSessions = (state, content, today) =>
+  (state.sessions || [])
+    .filter((s) => has(content.MOVES, s.moveId) && isUsable(s, today))
+    .sort((a, b) => toDate(a.endedAt) - toDate(b.endedAt));
 
 // ---------- the map ----------
 export function bodyMap(state, content, now) {
@@ -130,8 +141,14 @@ export function bodyMap(state, content, now) {
   for (const id of Object.keys(GROUP_OF)) {
     const mine = usable.filter((s) => trains(s, id));
     const bench = moves.find((m) => m.std === id) || null;
-    const best = !bench ? 0 : Math.max(0, ...usable
-      .filter((s) => s.moveId === bench.id && today - dayNo(s.endedAt) <= SCORE_DAYS).map(bestSet));
+    const best = !bench
+      ? 0
+      : Math.max(
+          0,
+          ...usable
+            .filter((s) => s.moveId === bench.id && today - dayNo(s.endedAt) <= SCORE_DAYS)
+            .map(bestSet),
+        );
     const m = marks(id, bodyKg);
     const score = best > 0 && m ? round1(Math.min(100, scoreOf(best, m))) : null;
     const byMove = Object.fromEntries(mine.map((s) => [s.moveId, changes.get(s.moveId)]));
@@ -164,7 +181,9 @@ export function bodyMap(state, content, now) {
 /** What these sessions changed, for the muscles they trained, main muscles first. */
 export function workoutGain(state, sessionIds, content, now) {
   const ids = new Set(sessionIds || []);
-  const done = (state.sessions || []).filter((s) => ids.has(s.id) && s.endedAt && has(content.MOVES, s.moveId));
+  const done = (state.sessions || []).filter(
+    (s) => ids.has(s.id) && s.endedAt && has(content.MOVES, s.moveId),
+  );
   if (!done.length) return [];
   const rest = { ...state, sessions: state.sessions.filter((s) => !ids.has(s.id)) };
   const old = bodyMap(rest, content, now).muscles;
@@ -191,12 +210,20 @@ export function workoutGain(state, sessionIds, content, now) {
       const before = old[muscle].mode === 'score' ? old[muscle].score : null;
       return { mode, before, after: fresh[muscle].score };
     }
-    const pairs = [...compared].filter(([id]) => content.MOVES[id].muscles.includes(muscle)).map(([, pair]) => pair);
+    const pairs = [...compared]
+      .filter(([id]) => content.MOVES[id].muscles.includes(muscle))
+      .map(([, pair]) => pair);
     if (!pairs.length) return { mode, before: null, after: fresh[muscle].progress };
-    return { mode, before: round1(mean(pairs.map((p) => p.before))), after: round1(mean(pairs.map((p) => p.after))) };
+    return {
+      mode,
+      before: round1(mean(pairs.map((p) => p.before))),
+      after: round1(mean(pairs.map((p) => p.after))),
+    };
   };
   const lists = done.map((s) => content.MOVES[s.moveId].muscles);
-  const order = [...new Set([...lists.map((l) => l[0]), ...lists.flat()])].filter((id) => has(GROUP_OF, id));
+  const order = [...new Set([...lists.map((l) => l[0]), ...lists.flat()])].filter((id) =>
+    has(GROUP_OF, id),
+  );
   return order.map((muscle) => {
     const { mode, before, after } = gainOf(muscle);
     return { muscle, mode, before, after, change: before === null ? 0 : round1(after - before) };
@@ -205,7 +232,8 @@ export function workoutGain(state, sessionIds, content, now) {
 
 /** A member's numbers in both maps, or null when they are not the same kind. */
 function memberPair(a, b, mode) {
-  if (!a || !b || a.mode !== mode || b.mode !== mode || !isNum(a[mode]) || !isNum(b[mode])) return null;
+  if (!a || !b || a.mode !== mode || b.mode !== mode || !isNum(a[mode]) || !isNum(b[mode]))
+    return null;
   if (mode === 'score') return [a[mode], b[mode]];
   const shared = Object.keys(b.byMove).filter((id) => has(a.byMove, id));
   return shared.length ? [a, b].map((m) => mean(shared.map((id) => m.byMove[id]))) : null;
@@ -217,7 +245,8 @@ export function groupChange(beforeMap, afterMap, groupId) {
   const mode = group ? group.mode : 'none';
   if (mode === 'none') return { mode, before: null, after: null, change: null };
   const pairs = GROUP_MUSCLES[groupId]
-    .map((id) => memberPair(beforeMap.muscles[id], afterMap.muscles[id], mode)).filter(Boolean);
+    .map((id) => memberPair(beforeMap.muscles[id], afterMap.muscles[id], mode))
+    .filter(Boolean);
   if (!pairs.length) return { mode, before: null, after: group[mode], change: null };
   const before = round1(mean(pairs.map((p) => p[0])));
   const after = round1(mean(pairs.map((p) => p[1])));

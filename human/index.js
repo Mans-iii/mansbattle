@@ -11,7 +11,10 @@ const tools = new Things(4000, 24000);
 
 /** One exercise: a kind of body, wrapped with its own grip, timing, tools and place. */
 class Exercise {
-  constructor(id, { body, grip = BODIES[body].grip, gripR = grip, gripL = grip, timing, cam, move, ...own }) {
+  constructor(
+    id,
+    { body, grip = BODIES[body].grip, gripR = grip, gripL = grip, timing, cam, move, ...own },
+  ) {
     const base = BODIES[body];
     const moves = move(base.start);
     Object.assign(this, { tools: base.tools, scene: base.scene }, own, { body: base });
@@ -24,7 +27,9 @@ class Exercise {
     this.scene?.(this.place);
   }
 
-  skeleton(ms) { return solve(this.motion.at(ms), this.hands, this.overBall); }
+  skeleton(ms) {
+    return solve(this.motion.at(ms), this.hands, this.overBall);
+  }
 
   meshes(ms) {
     const j = this.skeleton(ms);
@@ -54,19 +59,38 @@ export function figure({ id, name, muscles }, failed) {
   let last = 0;
   let seen = false;
   let near = false; // on the visible part of the page
-  const fresh = () => { look = undefined; };
+  const fresh = () => {
+    look = undefined;
+  };
   const size = new ResizeObserver(() => {
     const w = Math.round(cv.clientWidth * Math.min(devicePixelRatio, 2.5));
-    if (w && w !== cv.width) { cv.width = w; cv.height = Math.round(w * cv.clientHeight / cv.clientWidth); fresh(); }
+    if (w && w !== cv.width) {
+      cv.width = w;
+      cv.height = Math.round((w * cv.clientHeight) / cv.clientWidth);
+      fresh();
+    }
   });
-  const view = new IntersectionObserver((list) => { near = list.at(-1).isIntersecting; });
+  const view = new IntersectionObserver((list) => {
+    near = list.at(-1).isIntersecting;
+  });
   const step = (time) => {
-    if (seen && !cv.isConnected) { size.disconnect(); view.disconnect(); dark.removeEventListener('change', fresh); return; }
+    if (seen && !cv.isConnected) {
+      size.disconnect();
+      view.disconnect();
+      dark.removeEventListener('change', fresh);
+      return;
+    }
     seen = cv.isConnected;
     if (on && near && last) ms += Math.min(60, time - last);
     last = time;
     if (seen && near && (on || !look)) {
-      try { look ||= lookOf(cv.parentNode); show(now, muscles, ms, cv, look); } catch { failed?.(); return; }
+      try {
+        look ||= lookOf(cv.parentNode);
+        show(now, muscles, ms, cv, look);
+      } catch {
+        failed?.();
+        return;
+      }
     }
     requestAnimationFrame(step);
   };
@@ -75,7 +99,9 @@ export function figure({ id, name, muscles }, failed) {
   cv.height = 540;
   cv.setAttribute('role', 'img');
   cv.setAttribute('aria-label', `A figure showing ${name.toLowerCase()}. Tap to pause.`);
-  cv.addEventListener('click', () => { on = !on; });
+  cv.addEventListener('click', () => {
+    on = !on;
+  });
   dark.addEventListener('change', fresh);
   size.observe(cv);
   view.observe(cv);
